@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 45 43% 98%;
+    --foreground: 30 18% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 30 18% 12%;
+    --primary: 40 86% 29%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 44 45% 95%;
+    --secondary-foreground: 30 18% 15%;
+    --muted: 43 32% 95%;
+    --muted-foreground: 35 16% 36%;
+    --accent: 45 85% 93%;
+    --accent-foreground: 38 78% 24%;
+    --destructive: 0 74% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 42 32% 87%;
+    --input: 42 30% 82%;
+    --ring: 42 84% 40%;
+    --radius: 0.625rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}
+
+/* Custom subtle champagne-gold scrollbars for tables and sidebars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(184, 132, 22, 0.35) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(184, 132, 22, 0.3);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(184, 132, 22, 0.55);
+}
+
+@keyframes boot-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-boot-progress {
+  animation: boot-progress 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-boot-progress {
+    animation: none;
+  }
+}

@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.local
+.env.*.local
+*.local
+login credentials.txt
+*.tsbuildinfo
+.DS_Store
+coverage
+.vercel
+supabase/.temp
