@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "Lovely Salon — SalonFlow ERP",
+  "short_name": "Lovely Salon",
+  "description": "Manage daily salon income, WhatsApp thermal receipts, coupons, staff payroll, and cash closing.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FCF9F2",
+  "theme_color": "#9A6B0C",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
