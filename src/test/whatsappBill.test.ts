@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { jsPDF } from 'jspdf';
+import { describe, expect, it, vi } from 'vitest';
 import type { SalonSettings, Transaction } from '@/types/database';
+import * as pdfBranding from '@/utils/pdfBranding';
 import {
   buildCustomerBillPdfDoc,
   buildWhatsAppBillText,
@@ -124,5 +126,50 @@ describe('WhatsApp Bill Formatter & Share URL', () => {
     expect(doc58.getNumberOfPages()).toBe(1);
     expect(doc58.internal.pageSize.getWidth()).toBeCloseTo(THERMAL_BILL_PAPER_SPECS['58mm'].widthPt, 1);
     expect(doc58.internal.pageSize.getHeight()).toBeGreaterThan(200);
+  });
+
+  it('draws Salon Name header and centered Salon Icon watermark in both 80mm and 58mm PDFs without altering roll width', async () => {
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+    const loadSpy = vi.spyOn(pdfBranding, 'loadBrandPdfAssets').mockResolvedValue({
+      icon: { dataUrl: tinyPng, aspectRatio: 0.79 },
+      iconWatermark: { dataUrl: tinyPng, aspectRatio: 0.79 },
+      wordmark: { dataUrl: tinyPng, aspectRatio: 5.16 },
+    });
+    const apiProto = jsPDF.API as unknown as { addImage: typeof jsPDF.prototype.addImage };
+    const addImageSpy = vi
+      .spyOn(apiProto, 'addImage')
+      .mockImplementation(function mockAddImage(this: jsPDF) {
+        return this;
+      } as typeof jsPDF.prototype.addImage);
+
+    try {
+      const bill = {
+        transactionNumber: 'INC-20261208-0001',
+        transactionDate: '2026-12-08',
+        customerName: 'Siva',
+        customerPhone: '8189989150',
+        categoryName: 'Bridal Makeup',
+        serviceName: 'Bridal',
+        description: 'Bridal Makeup',
+        amount: 4000,
+        paymentMethod: 'CASH' as const,
+        stylistNames: ['Karthik'],
+      };
+
+      const doc80 = await buildCustomerBillPdfDoc(bill, SAMPLE_SALON, '80mm');
+      expect(doc80.internal.pageSize.getWidth()).toBeCloseTo(THERMAL_BILL_PAPER_SPECS['80mm'].widthPt, 1);
+      expect(addImageSpy).toHaveBeenCalledTimes(2); // 1 centered watermark + 1 header wordmark
+
+      addImageSpy.mockClear();
+
+      const doc58 = await buildCustomerBillPdfDoc(bill, SAMPLE_SALON, '58mm');
+      expect(doc58.internal.pageSize.getWidth()).toBeCloseTo(THERMAL_BILL_PAPER_SPECS['58mm'].widthPt, 1);
+      expect(addImageSpy).toHaveBeenCalledTimes(2); // 1 centered watermark + 1 header wordmark
+    } finally {
+      addImageSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
   });
 });

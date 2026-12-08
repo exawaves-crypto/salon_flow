@@ -37,7 +37,7 @@ export const THERMAL_BILL_PAPER_SPECS: Record<
     titleFontPt: 9.5,
     totalFontPt: 11,
     iconSize: 24,
-    wordmarkH: 15,
+    wordmarkH: 30,
     lineHeightPt: 10.5,
     rowGapPt: 3,
   },
@@ -52,7 +52,7 @@ export const THERMAL_BILL_PAPER_SPECS: Record<
     titleFontPt: 8.5,
     totalFontPt: 9.5,
     iconSize: 18,
-    wordmarkH: 12,
+    wordmarkH: 22,
     lineHeightPt: 9.2,
     rowGapPt: 2.5,
   },
@@ -205,6 +205,7 @@ function layoutThermalReceiptPdf(
   paperSize: ThermalBillPaperSize,
   assets: BrandAssets,
   draw: boolean,
+  pageHeightPt?: number,
 ): number {
   const spec = THERMAL_BILL_PAPER_SPECS[paperSize];
   const pageWidth = spec.widthPt;
@@ -226,6 +227,31 @@ function layoutThermalReceiptPdf(
 
   let y = 10;
 
+  // Draw centered Salon Icon watermark behind receipt content on the final pass
+  const watermarkAsset = assets.iconWatermark ?? assets.icon;
+  if (draw && pageHeightPt && watermarkAsset) {
+    const maxWatermarkW = contentWidth * (paperSize === '58mm' ? 0.58 : 0.62);
+    const maxWatermarkH = Math.min(maxWatermarkW / watermarkAsset.aspectRatio, pageHeightPt * 0.45);
+    let wmW = maxWatermarkW;
+    let wmH = wmW / watermarkAsset.aspectRatio;
+    if (wmH > maxWatermarkH) {
+      wmH = maxWatermarkH;
+      wmW = wmH * watermarkAsset.aspectRatio;
+    }
+    const wmX = centerX - wmW / 2;
+    const wmY = Math.max(48, pageHeightPt * 0.54 - wmH / 2);
+
+    if (assets.iconWatermark) {
+      doc.addImage(assets.iconWatermark.dataUrl, 'PNG', wmX, wmY, wmW, wmH);
+    } else if (typeof (doc as unknown as { GState?: unknown }).GState === 'function') {
+      const GStateCtor = (doc as unknown as { GState: new (opts: { opacity: number }) => unknown }).GState;
+      doc.saveGraphicsState();
+      doc.setGState(new GStateCtor({ opacity: 0.14 }));
+      doc.addImage(watermarkAsset.dataUrl, 'PNG', wmX, wmY, wmW, wmH);
+      doc.restoreGraphicsState();
+    }
+  }
+
   const drawDashedRule = () => {
     if (draw) {
       doc.setDrawColor(0, 0, 0);
@@ -237,22 +263,9 @@ function layoutThermalReceiptPdf(
     y += 9;
   };
 
-  // 1. Centered Salon Logo & Wordmark (High-contrast monochrome thermal safe)
-  if (assets.icon) {
-    let drawW = spec.iconSize;
-    let drawH = drawW / assets.icon.aspectRatio;
-    if (drawH > spec.iconSize) {
-      drawH = spec.iconSize;
-      drawW = drawH * assets.icon.aspectRatio;
-    }
-    if (draw) {
-      doc.addImage(assets.icon.dataUrl, 'PNG', centerX - drawW / 2, y, drawW, drawH);
-    }
-    y += drawH + 3;
-  }
-
+  // 1. Centered Salon Name Wordmark Header (Salon Icon moved to center watermark)
   if (assets.wordmark) {
-    const maxW = contentWidth * 0.84;
+    const maxW = contentWidth * 0.88;
     let drawH = spec.wordmarkH;
     let drawW = drawH * assets.wordmark.aspectRatio;
     if (drawW > maxW) {
@@ -262,7 +275,7 @@ function layoutThermalReceiptPdf(
     if (draw) {
       doc.addImage(assets.wordmark.dataUrl, 'PNG', centerX - drawW / 2, y, drawW, drawH);
     }
-    y += drawH + 4;
+    y += drawH + 5;
   } else {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(spec.titleFontPt + 2);
@@ -478,7 +491,7 @@ export async function buildCustomerBillPdfDoc(
     unit: 'pt',
     format: [spec.widthPt, finalHeightPt],
   });
-  layoutThermalReceiptPdf(doc, bill, salon, paperSize, assets, true);
+  layoutThermalReceiptPdf(doc, bill, salon, paperSize, assets, true, finalHeightPt);
   return doc;
 }
 

@@ -1,6 +1,6 @@
 import type { jsPDF } from 'jspdf';
-import salonIconImg from '../../img/Salon Icon.png';
-import salonNameImg from '../../img/Salon Name.png';
+import salonIconImg from '@/assets/pdf-salon-icon.png';
+import salonNameImg from '@/assets/pdf-salon-name.png';
 import { COMPANY_INFO } from '@/config/company';
 import type { SalonSettings } from '@/types/database';
 
@@ -11,6 +11,7 @@ interface CroppedPngAsset {
 
 interface BrandPdfAssets {
   icon: CroppedPngAsset | null;
+  iconWatermark: CroppedPngAsset | null;
   wordmark: CroppedPngAsset | null;
 }
 
@@ -30,12 +31,14 @@ export const PDF_THEME = {
 
 let cachedAssetsPromise: Promise<BrandPdfAssets> | null = null;
 
-function cropTransparentPngToDataUrl(
+function imageToDataUrl(
   src: string,
-  paddingRatio: number,
-  maxDimensionPx: number,
+  alphaScale = 1,
 ): Promise<CroppedPngAsset | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) {
     return Promise.resolve(null);
   }
 
@@ -47,80 +50,30 @@ function cropTransparentPngToDataUrl(
       clearTimeout(timeoutId);
       resolve(res);
     };
-    const timeoutId = setTimeout(() => finish(null), 1500);
+    const timeoutId = setTimeout(() => finish(null), 8000);
 
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (src.startsWith('http') && !src.startsWith(window.location.origin)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       try {
-        const srcCanvas = document.createElement('canvas');
-        srcCanvas.width = img.naturalWidth || img.width;
-        srcCanvas.height = img.naturalHeight || img.height;
-        const srcCtx = srcCanvas.getContext('2d');
-        if (!srcCtx || srcCanvas.width === 0 || srcCanvas.height === 0) {
-          finish(null);
-          return;
-        }
-        srcCtx.drawImage(img, 0, 0);
-
-        const { data, width, height } = srcCtx.getImageData(
-          0,
-          0,
-          srcCanvas.width,
-          srcCanvas.height,
-        );
-
-        let minX = width;
-        let minY = height;
-        let maxX = -1;
-        let maxY = -1;
-
-        for (let y = 0; y < height; y += 2) {
-          for (let x = 0; x < width; x += 2) {
-            const alpha = data[(y * width + x) * 4 + 3];
-            if (alpha > 12) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-              if (y < minY) minY = y;
-              if (y > maxY) maxY = y;
-            }
-          }
-        }
-
-        if (maxX <= minX || maxY <= minY) {
-          finish(null);
-          return;
-        }
-
-        const rawW = maxX - minX + 1;
-        const rawH = maxY - minY + 1;
-        const padX = Math.round(rawW * paddingRatio);
-        const padY = Math.round(rawH * paddingRatio);
-
-        const sx = Math.max(0, minX - padX);
-        const sy = Math.max(0, minY - padY);
-        const ex = Math.min(width - 1, maxX + padX);
-        const ey = Math.min(height - 1, maxY + padY);
-        const cw = ex - sx + 1;
-        const ch = ey - sy + 1;
-
-        const scale = Math.min(1, maxDimensionPx / Math.max(cw, ch));
-        const outW = Math.max(1, Math.round(cw * scale));
-        const outH = Math.max(1, Math.round(ch * scale));
-
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
         const outCanvas = document.createElement('canvas');
-        outCanvas.width = outW;
-        outCanvas.height = outH;
+        outCanvas.width = w;
+        outCanvas.height = h;
         const outCtx = outCanvas.getContext('2d');
-        if (!outCtx) {
+        if (!outCtx || w === 0 || h === 0) {
           finish(null);
           return;
         }
-
-        outCtx.drawImage(srcCanvas, sx, sy, cw, ch, 0, 0, outW, outH);
+        outCtx.globalAlpha = alphaScale;
+        outCtx.drawImage(img, 0, 0, w, h);
+        outCtx.globalAlpha = 1;
         finish({
           dataUrl: outCanvas.toDataURL('image/png'),
-          aspectRatio: outW / outH,
+          aspectRatio: w / h,
         });
       } catch {
         finish(null);
@@ -134,9 +87,16 @@ function cropTransparentPngToDataUrl(
 export function loadBrandPdfAssets(): Promise<BrandPdfAssets> {
   if (!cachedAssetsPromise) {
     cachedAssetsPromise = Promise.all([
-      cropTransparentPngToDataUrl(salonIconImg, 0.04, 360),
-      cropTransparentPngToDataUrl(salonNameImg, 0.03, 520),
-    ]).then(([icon, wordmark]) => ({ icon, wordmark }));
+      imageToDataUrl(salonIconImg, 1),
+      imageToDataUrl(salonIconImg, 0.16),
+      imageToDataUrl(salonNameImg, 1),
+    ]).then(([icon, iconWatermark, wordmark]) => {
+      if (!icon || !wordmark) {
+        // Do not lock transient network/decode failures in cache for the whole session
+        cachedAssetsPromise = null;
+      }
+      return { icon, iconWatermark, wordmark };
+    });
   }
   return cachedAssetsPromise;
 }
