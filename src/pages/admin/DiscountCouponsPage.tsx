@@ -33,6 +33,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { discountCouponSchema } from '@/schemas';
 import {
   createDiscountCoupon,
@@ -93,6 +94,8 @@ export function DiscountCouponsPage() {
   useEffect(() => {
     loadCoupons();
   }, [loadCoupons]);
+
+  useRefreshSignal(loadCoupons);
 
   const handleAutoGenerateCode = () => {
     form.setValue('code', generateRandomCouponCode('SALON'), {
@@ -186,10 +189,7 @@ export function DiscountCouponsPage() {
   const filteredCoupons = coupons.filter((c) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
-    return (
-      c.code.toLowerCase().includes(q) ||
-      (c.description && c.description.toLowerCase().includes(q))
-    );
+    return c.code.toLowerCase().includes(q);
   });
 
   const COUPON_PAGE_SIZE = 20;
@@ -390,15 +390,6 @@ export function DiscountCouponsPage() {
                   <p className="text-xs text-rose-600">{form.formState.errors.valid_until.message}</p>
                 )}
               </div>
-
-              <div className="space-y-1.5 sm:col-span-2 lg:col-span-1">
-                <Label htmlFor="coupon_description">Label / Campaign Note</Label>
-                <Input
-                  id="coupon_description"
-                  placeholder="e.g. VIP Client Offer"
-                  {...form.register('description')}
-                />
-              </div>
             </div>
 
             <div className="flex justify-end">
@@ -428,8 +419,8 @@ export function DiscountCouponsPage() {
           <div className="relative w-full sm:w-64">
             <Search aria-hidden="true" className="h-4 w-4 text-slate-500 absolute left-3 top-3.5 sm:top-2.5" />
             <Input
-              aria-label="Search coupons by code or description"
-              placeholder="Search code or label..."
+              aria-label="Search coupons by code"
+              placeholder="Search coupon code..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 pr-9"
@@ -520,10 +511,6 @@ export function DiscountCouponsPage() {
                         </span>
                       </div>
 
-                      {coupon.description && (
-                        <p className="text-slate-600 break-words">{coupon.description}</p>
-                      )}
-
                       <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600 pt-1 border-t border-slate-100">
                         <span>
                           {Number(coupon.min_bill_amount) > 0
@@ -599,9 +586,6 @@ export function DiscountCouponsPage() {
                                 )}
                               </Button>
                             </div>
-                            {coupon.description && (
-                              <p className="text-xs text-slate-500 mt-0.5">{coupon.description}</p>
-                            )}
                           </TableCell>
                           <TableCell className="font-semibold text-emerald-700 whitespace-nowrap">
                             {coupon.discount_type === 'FIXED'

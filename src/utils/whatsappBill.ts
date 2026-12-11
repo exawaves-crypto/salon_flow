@@ -1,4 +1,6 @@
 import { jsPDF } from 'jspdf';
+import salonIconImg from '@/assets/pdf-salon-icon.png';
+import salonNameImg from '@/assets/pdf-salon-name.png';
 import { COMPANY_INFO } from '@/config/company';
 import type { PaymentMethod, SalonSettings, Transaction } from '@/types/database';
 import { formatINR, formatINRPlain, formatISTDate, formatPaymentMethod } from '@/utils/format';
@@ -14,6 +16,12 @@ export const THERMAL_BILL_PAPER_SPECS: Record<
     label: string;
     shortLabel: string;
     widthMm: number;
+    contentWidthMm: number;
+    paddingCss: string;
+    printFontPx: number;
+    printSmallFontPx: number;
+    printTitleFontPx: number;
+    printTotalFontPx: number;
     widthPt: number;
     marginX: number;
     bodyFontPt: number;
@@ -30,6 +38,12 @@ export const THERMAL_BILL_PAPER_SPECS: Record<
     label: '80mm (3" Thermal)',
     shortLabel: '80mm',
     widthMm: 80,
+    contentWidthMm: 72,
+    paddingCss: '3mm 4mm',
+    printFontPx: 11.5,
+    printSmallFontPx: 9.5,
+    printTitleFontPx: 13,
+    printTotalFontPx: 14,
     widthPt: Number((80 * MM_TO_PT).toFixed(2)),
     marginX: 11,
     bodyFontPt: 8.5,
@@ -45,6 +59,12 @@ export const THERMAL_BILL_PAPER_SPECS: Record<
     label: '58mm (2" Thermal)',
     shortLabel: '58mm',
     widthMm: 58,
+    contentWidthMm: 52,
+    paddingCss: '2.5mm 3mm',
+    printFontPx: 9.5,
+    printSmallFontPx: 8,
+    printTitleFontPx: 10.5,
+    printTotalFontPx: 11.5,
     widthPt: Number((58 * MM_TO_PT).toFixed(2)),
     marginX: 8,
     bodyFontPt: 7.5,
@@ -502,4 +522,290 @@ export async function downloadCustomerBillPdf(
 ): Promise<void> {
   const doc = await buildCustomerBillPdfDoc(bill, salon, paperSize);
   doc.save(`${bill.transactionNumber}-${paperSize}-receipt.pdf`);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildThermalReceiptPrintHtml(
+  bill: BillReceiptData,
+  salon?: SalonSettings | null,
+  paperSize: ThermalBillPaperSize = '80mm',
+  assets?: { wordmarkUrl?: string | null; iconUrl?: string | null },
+): string {
+  const spec = THERMAL_BILL_PAPER_SPECS[paperSize];
+  const salonName = salon?.salon_name?.trim() || COMPANY_INFO.clientName;
+  const customerName = bill.customerName?.trim() || '';
+  const gross = Number(bill.grossAmount ?? bill.amount);
+  const discount = Number(bill.discountAmount ?? 0);
+  const net = Number(bill.amount);
+  const lineAmount = discount > 0 && gross > net ? gross : net;
+
+  const serviceParts = [bill.categoryName, bill.serviceName || bill.description]
+    .map((p) => p?.trim())
+    .filter(Boolean);
+  const serviceLabel = Array.from(new Set(serviceParts)).join(' - ') || bill.description;
+
+  const metaRows: Array<{ label: string; value: string; bold?: boolean }> = [
+    { label: 'Bill No:', value: bill.transactionNumber, bold: true },
+    { label: 'Date:', value: formatISTDate(bill.transactionDate) },
+    ...(customerName ? [{ label: 'Customer:', value: customerName }] : []),
+    ...(bill.customerPhone?.trim() ? [{ label: 'Phone:', value: bill.customerPhone.trim() }] : []),
+    { label: 'Pay Mode:', value: formatPaymentMethod(bill.paymentMethod) },
+  ];
+
+  const wordmarkMaxH = paperSize === '58mm' ? '26px' : '36px';
+  const watermarkSize = paperSize === '58mm' ? '28mm' : '38mm';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(bill.transactionNumber)} - ${spec.shortLabel} Receipt</title>
+  <style>
+    @page {
+      size: ${spec.widthMm}mm auto;
+      margin: 0;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    html, body {
+      width: ${spec.widthMm}mm;
+      max-width: ${spec.widthMm}mm;
+      margin: 0 auto;
+      padding: 0;
+      background: #ffffff;
+      color: #000000;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: ${spec.printFontPx}px;
+      line-height: 1.32;
+    }
+    .receipt {
+      position: relative;
+      width: ${spec.widthMm}mm;
+      max-width: ${spec.widthMm}mm;
+      padding: ${spec.paddingCss};
+      margin: 0 auto;
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
+    .watermark {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .watermark img {
+      width: ${watermarkSize};
+      height: auto;
+      opacity: 0.12;
+      filter: grayscale(100%);
+    }
+    .content {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 4px;
+    }
+    .wordmark {
+      max-width: 90%;
+      max-height: ${wordmarkMaxH};
+      height: auto;
+      display: block;
+      margin: 0 auto 3px;
+    }
+    .salon-title {
+      font-size: ${spec.printTitleFontPx + 2}px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      margin: 0 0 2px;
+    }
+    .small {
+      font-size: ${spec.printSmallFontPx}px;
+      color: #1f2937;
+    }
+    .rule {
+      border-top: 1px dashed #000000;
+      margin: ${paperSize === '58mm' ? '4px 0' : '6px 0'};
+      height: 0;
+    }
+    .section-title {
+      text-align: center;
+      font-weight: 700;
+      font-size: ${spec.printTitleFontPx}px;
+      margin: 2px 0 4px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 4px;
+      margin-bottom: 2px;
+    }
+    .row-label {
+      color: #1f2937;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .row-val {
+      text-align: right;
+      min-width: 0;
+      word-break: break-word;
+    }
+    .bold { font-weight: 700; }
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 4px;
+      font-size: ${spec.printTotalFontPx}px;
+      font-weight: 700;
+      margin: 3px 0;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 4px;
+    }
+    @media print {
+      html, body {
+        width: ${spec.widthMm}mm;
+        max-width: ${spec.widthMm}mm;
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body data-paper-size="${spec.shortLabel}" data-width-mm="${spec.widthMm}">
+  <div class="receipt" style="width:${spec.widthMm}mm;max-width:${spec.widthMm}mm;">
+    ${
+      assets?.iconUrl
+        ? `<div class="watermark"><img src="${escapeHtml(assets.iconUrl)}" alt="" /></div>`
+        : ''
+    }
+    <div class="content">
+      <div class="header">
+        ${
+          assets?.wordmarkUrl
+            ? `<img class="wordmark" src="${escapeHtml(assets.wordmarkUrl)}" alt="${escapeHtml(salonName)}" />`
+            : `<div class="salon-title">${escapeHtml(salonName.toUpperCase())}</div>`
+        }
+        ${salon?.address?.trim() ? `<div class="small">${escapeHtml(salon.address.trim())}</div>` : ''}
+        ${salon?.phone?.trim() ? `<div class="small">Ph: ${escapeHtml(salon.phone.trim())}</div>` : ''}
+      </div>
+      <div class="rule"></div>
+      <div class="section-title">SERVICE RECEIPT</div>
+      ${metaRows
+        .map(
+          (r) =>
+            `<div class="row"><span class="row-label">${escapeHtml(r.label)}</span><span class="row-val${r.bold ? ' bold' : ''}">${escapeHtml(r.value)}</span></div>`,
+        )
+        .join('')}
+      <div class="rule"></div>
+      <div class="row small bold"><span>SERVICE / ITEM</span><span>AMOUNT</span></div>
+      <div class="rule"></div>
+      <div class="row">
+        <span style="flex:1;min-width:0;padding-right:4px;">${escapeHtml(serviceLabel)}</span>
+        <span class="bold" style="white-space:nowrap;">${escapeHtml(formatINRPlain(lineAmount))}</span>
+      </div>
+      ${
+        bill.stylistNames && bill.stylistNames.length > 0
+          ? `<div class="small" style="margin-top:2px;">Stylist: ${escapeHtml(bill.stylistNames.join(', '))}</div>`
+          : ''
+      }
+      <div class="rule"></div>
+      ${
+        discount > 0 && gross > net
+          ? `<div class="row"><span>Subtotal</span><span>${escapeHtml(formatINRPlain(gross))}</span></div>
+             <div class="row"><span>${escapeHtml(bill.couponCode?.trim() ? `Discount (${bill.couponCode.trim()})` : 'Discount')}</span><span>-${escapeHtml(formatINRPlain(discount))}</span></div>`
+          : ''
+      }
+      <div class="total-row">
+        <span>TOTAL PAID</span>
+        <span>${escapeHtml(formatINRPlain(net))}</span>
+      </div>
+      <div class="rule"></div>
+      ${
+        bill.notes?.trim()
+          ? `<div class="small" style="margin-bottom:4px;">Note: ${escapeHtml(bill.notes.trim())}</div>`
+          : ''
+      }
+      <div class="footer">
+        ${customerName ? `<div class="bold">Thank you, ${escapeHtml(customerName)}!</div>` : ''}
+        <div class="small">Thank you for visiting ${escapeHtml(salonName)}!</div>
+        <div class="small" style="opacity:0.75;margin-top:2px;">${escapeHtml(COMPANY_INFO.poweredByText)}</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export async function printCustomerBillThermal(
+  bill: BillReceiptData,
+  salon?: SalonSettings | null,
+  paperSize: ThermalBillPaperSize = '80mm',
+): Promise<void> {
+  const assets = await loadBrandPdfAssets();
+  const html = buildThermalReceiptPrintHtml(bill, salon, paperSize, {
+    wordmarkUrl: assets.wordmark?.dataUrl ?? salonNameImg,
+    iconUrl: assets.iconWatermark?.dataUrl ?? assets.icon?.dataUrl ?? salonIconImg,
+  });
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    window.setTimeout(() => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    }, 1000);
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) {
+      cleanup();
+      reject(new Error('Unable to initialize thermal print frame'));
+      return;
+    }
+
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        cleanup();
+        resolve();
+      } catch (err) {
+        cleanup();
+        reject(err instanceof Error ? err : new Error('Print failed'));
+      }
+    };
+
+    doc.open();
+    doc.write(html);
+    doc.close();
+  });
 }

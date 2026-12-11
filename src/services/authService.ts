@@ -1,6 +1,22 @@
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/types/database';
 
+async function extractAuthEdgeError(error: unknown, fallback: string): Promise<string> {
+  if (error && typeof error === 'object') {
+    const errObj = error as { context?: Response; message?: string };
+    if (errObj.context instanceof Response) {
+      try {
+        const json = (await errObj.context.json()) as { error?: string };
+        if (json?.error) return json.error;
+      } catch {
+        // ignore JSON parse failure
+      }
+    }
+    if (errObj.message) return errObj.message;
+  }
+  return fallback;
+}
+
 export async function signInWithPassword(email: string, password: string) {
   const { data, error } = await supabase.auth.signInWithPassword({
     email: email.trim().toLowerCase(),
@@ -10,92 +26,99 @@ export async function signInWithPassword(email: string, password: string) {
   return data;
 }
 
-export async function signOutUser() {
+export async function recordNormalLogout(sessionId?: string | null): Promise<void> {
   try {
-    await supabase.rpc('log_auth_event', {
-      p_action: 'LOGOUT',
-      p_metadata: { source: 'web_client' },
+    await supabase.rpc('record_normal_logout', {
+      p_session_id: sessionId || null,
     });
   } catch {
-    // Do not block logout if logging fails
+    // Non-fatal fallback
   }
+}
+
+export async function signOutUser(sessionId?: string | null) {
+  await recordNormalLogout(sessionId);
   const { error } = await supabase.auth.signOut();
   if (error) throw new Error(error.message);
 }
 
-export async function requestPasswordReset(email: string) {
-  const redirectTo = `${window.location.origin}/reset-password`;
-  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-    redirectTo,
+export async function heartbeatUserSession(sessionId?: string | null): Promise<{
+  ok: boolean;
+  deactivated?: boolean;
+  session_id?: string | null;
+  timeout_minutes?: number;
+  account_status?: string;
+  requires_admin_reactivation?: boolean;
+  reason?: string;
+}> {
+  const { data, error } = await supabase.rpc('heartbeat_user_session', {
+    p_session_id: sessionId || null,
   });
   if (error) throw new Error(error.message);
-}
-
-export async function updateOwnPassword(newPassword: string) {
-  const { error } = await supabase.auth.updateUser({ password: newPassword });
-  if (error) throw new Error(error.message);
-}
-
-export async function updateOwnAdminAccount(
-  userId: string,
-  payload: {
-    currentEmail: string;
-    email: string;
-    phone?: string | null;
-  },
-): Promise<{ emailUpdatedImmediately: boolean; emailPendingConfirmation: boolean }> {
-  const cleanEmail = payload.email.trim().toLowerCase();
-  const prevEmail = payload.currentEmail.trim().toLowerCase();
-  const cleanPhone = payload.phone?.trim() || null;
-
-  let emailUpdatedImmediately = false;
-  let emailPendingConfirmation = false;
-
-  if (cleanEmail !== prevEmail) {
-    const [{ data: conflictStaff }, { data: conflictProfile }] = await Promise.all([
-      supabase
-        .from('staff_profiles')
-        .select('id')
-        .ilike('email', cleanEmail)
-        .or(`profile_id.is.null,profile_id.neq.${userId}`)
-        .limit(1),
-      supabase
-        .from('profiles')
-        .select('id')
-        .ilike('email', cleanEmail)
-        .neq('id', userId)
-        .limit(1),
-    ]);
-
-    if ((conflictStaff ?? []).length > 0 || (conflictProfile ?? []).length > 0) {
-      throw new Error('This email address is already registered to another team member or login.');
-    }
-
-    const { data, error: authErr } = await supabase.auth.updateUser({ email: cleanEmail });
-    if (authErr) throw new Error(authErr.message);
-
-    if (data.user?.email?.toLowerCase() === cleanEmail) {
-      emailUpdatedImmediately = true;
-    } else {
-      emailPendingConfirmation = true;
-    }
-  }
-
-  const profilePatch: { phone: string | null; email?: string } = {
-    phone: cleanPhone,
+  return (data ?? { ok: true }) as {
+    ok: boolean;
+    deactivated?: boolean;
+    session_id?: string | null;
+    timeout_minutes?: number;
+    account_status?: string;
+    requires_admin_reactivation?: boolean;
+    reason?: string;
   };
-  if (emailUpdatedImmediately) {
-    profilePatch.email = cleanEmail;
+}
+
+export async function triggerSessionWatchdog(): Promise<{ deactivated_count?: number }> {
+  try {
+    const { data, error } = await supabase.functions.invoke('session-watchdog', { body: {} });
+    if (error) return {};
+    return (data ?? {}) as { deactivated_count?: number };
+  } catch {
+    return {};
   }
+}
 
-  const { error: profileErr } = await supabase
+export async function changeOwnPassword(payload: {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('manage-own-account', {
+    body: {
+      action: 'change_own_password',
+      current_password: payload.currentPassword,
+      new_password: payload.newPassword,
+      confirm_password: payload.confirmPassword,
+    },
+  });
+  if (error) {
+    throw new Error(await extractAuthEdgeError(error, 'Failed to change password'));
+  }
+  if (data?.error) throw new Error(data.error);
+}
+
+export async function changeOwnEmail(payload: {
+  currentPassword: string;
+  newEmail: string;
+}): Promise<{ email: string }> {
+  const { data, error } = await supabase.functions.invoke('manage-own-account', {
+    body: {
+      action: 'change_own_email',
+      current_password: payload.currentPassword,
+      new_email: payload.newEmail.trim().toLowerCase(),
+    },
+  });
+  if (error) {
+    throw new Error(await extractAuthEdgeError(error, 'Failed to change email'));
+  }
+  if (data?.error) throw new Error(data.error);
+  return { email: String(data.email || payload.newEmail).trim().toLowerCase() };
+}
+
+export async function updateOwnPhone(userId: string, phone: string | null): Promise<void> {
+  const { error } = await supabase
     .from('profiles')
-    .update(profilePatch)
+    .update({ phone: phone?.trim() || null })
     .eq('id', userId);
-
-  if (profileErr) throw new Error(profileErr.message);
-
-  return { emailUpdatedImmediately, emailPendingConfirmation };
+  if (error) throw new Error(error.message);
 }
 
 export async function fetchOwnProfile(userId: string): Promise<Profile | null> {
@@ -116,7 +139,6 @@ export async function logLoginEvent() {
     },
   });
   if (error) {
-    // Non-fatal
     console.warn('Failed to log login event:', error.message);
   }
 }

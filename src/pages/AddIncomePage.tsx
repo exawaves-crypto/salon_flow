@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -33,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { StaffAssignmentSection } from '@/components/staff/StaffAssignmentSection';
 import { BillShareButtons } from '@/components/transactions/BillShareButtons';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { incomeSchema, validateStaffAllocationTotal } from '@/schemas';
 import { listCategories } from '@/services/categoryService';
 import { computeCouponDiscountAmount, roundCurrency, validateDiscountCoupon } from '@/services/couponService';
@@ -109,22 +110,32 @@ export function AddIncomePage() {
   const watchedDiscount = couponEval.valid ? couponEval.discount : 0;
   const computedNetValue = Math.max(0, roundCurrency(watchedGross - watchedDiscount));
 
-  useEffect(() => {
-    listCategories('INCOME')
-      .then((cats) => {
-        setCategories(cats);
-        if (cats.length > 0 && !getValues('category_id')) {
-          setValue('category_id', cats[0].id);
-        }
-      })
-      .catch((err) => toast.error(err.message))
-      .finally(() => setLoadingCats(false));
+  const loadFormOptions = useCallback(async () => {
+    try {
+      const [cats, opts] = await Promise.all([
+        listCategories('INCOME'),
+        listActiveStaffOptions().catch(() => [] as StaffOption[]),
+      ]);
+      setCategories(cats);
+      if (cats.length > 0 && !getValues('category_id')) {
+        setValue('category_id', cats[0].id);
+      }
+      setStaffOptions(opts);
+      const clockedIds = new Set(opts.map((o) => o.id));
+      setStaffAssignments((prev) => prev.filter((a) => !a.staff_id || clockedIds.has(a.staff_id)));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load form options');
+    } finally {
+      setLoadingCats(false);
+      setLoadingStaff(false);
+    }
+  }, [getValues, setValue]);
 
-    listActiveStaffOptions()
-      .then(setStaffOptions)
-      .catch(() => setStaffOptions([]))
-      .finally(() => setLoadingStaff(false));
-  }, [setValue, getValues]);
+  useEffect(() => {
+    void loadFormOptions();
+  }, [loadFormOptions]);
+
+  useRefreshSignal(loadFormOptions);
 
   // Debounced auto-fetch when a valid 10+ digit phone number is entered
   useEffect(() => {
@@ -379,12 +390,12 @@ export function AddIncomePage() {
 
   const billServiceLabel = lastBillReceipt
     ? Array.from(
-        new Set(
-          [lastBillReceipt.categoryName, lastBillReceipt.serviceName || lastBillReceipt.description]
-            .map((p) => p?.trim())
-            .filter(Boolean),
-        ),
-      ).join(' — ')
+      new Set(
+        [lastBillReceipt.categoryName, lastBillReceipt.serviceName || lastBillReceipt.description]
+          .map((p) => p?.trim())
+          .filter(Boolean),
+      ),
+    ).join(' — ')
     : '';
 
   return (
@@ -488,17 +499,17 @@ export function AddIncomePage() {
                 {(foundCustomer.last_category_id ||
                   foundCustomer.last_service_name ||
                   foundCustomer.last_payment_method) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0 bg-white border-indigo-200 text-indigo-700 hover:bg-indigo-100"
-                    onClick={applyLastPreferences}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Apply Last Service
-                  </Button>
-                )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0 bg-white border-indigo-200 text-indigo-700 hover:bg-indigo-100"
+                      onClick={applyLastPreferences}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Apply Last Service
+                    </Button>
+                  )}
               </div>
             )}
 

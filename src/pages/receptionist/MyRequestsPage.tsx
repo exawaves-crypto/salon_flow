@@ -6,6 +6,7 @@ import { LoadingState } from '@/components/common/LoadingState';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { listApprovalRequests } from '@/services/approvalService';
 import type { ApprovalRequest, ApprovalStatus } from '@/types/database';
 import { formatINR, formatISTDate, formatISTDateTime, formatPaymentMethod } from '@/utils/format';
@@ -34,6 +35,8 @@ export function MyRequestsPage() {
   useEffect(() => {
     loadRequests();
   }, [loadRequests]);
+
+  useRefreshSignal(loadRequests);
 
   const filteredRequests = useMemo(
     () => (statusFilter === 'ALL' ? requests : requests.filter((r) => r.status === statusFilter)),

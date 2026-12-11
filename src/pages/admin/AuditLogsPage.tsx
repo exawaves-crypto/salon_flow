@@ -36,6 +36,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/hooks/useAuth';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import {
   type AuditActivityStats,
   getAuditActivityStats,
@@ -45,7 +46,8 @@ import {
 import { listCategories } from '@/services/categoryService';
 import { exportAuditLogs } from '@/services/exportService';
 import { listAllStaff } from '@/services/receptionistService';
-import type { AuditLog, Category, Profile } from '@/types/database';
+import { listStaffProfiles } from '@/services/staffService';
+import type { AuditLog, Category, Profile, StaffProfile } from '@/types/database';
 import {
   buildAuditSummary,
   computeAuditDiff,
@@ -69,6 +71,7 @@ export function AuditLogsPage() {
   const [exporting, setExporting] = useState(false);
 
   const [staff, setStaff] = useState<Profile[]>([]);
+  const [staffDirectory, setStaffDirectory] = useState<StaffProfile[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
   // Filters
@@ -96,8 +99,15 @@ export function AuditLogsPage() {
     return map;
   }, [categories]);
 
+  const staffMap = useMemo(() => {
+    const map = new Map<string, string>();
+    staffDirectory.forEach((s) => map.set(s.id, `${s.full_name} (${s.employee_code})`));
+    return map;
+  }, [staffDirectory]);
+
   useEffect(() => {
     listAllStaff().then(setStaff).catch(() => { });
+    listStaffProfiles().then(setStaffDirectory).catch(() => { });
     listCategories(undefined, true).then(setCategories).catch(() => { });
   }, []);
 
@@ -138,6 +148,7 @@ export function AuditLogsPage() {
         page,
         pageSize: PAGE_SIZE,
         categoryMap,
+        staffMap,
       });
       if (requestSeqRef.current !== seq) return;
       setLogs(res.rows);
@@ -164,6 +175,7 @@ export function AuditLogsPage() {
     debouncedSearch,
     page,
     categoryMap,
+    staffMap,
   ]);
 
   useEffect(() => {
@@ -173,6 +185,12 @@ export function AuditLogsPage() {
   useEffect(() => {
     loadLogs();
   }, [loadLogs]);
+
+  const refreshAuditPage = useCallback(async () => {
+    await Promise.all([loadStats(), loadLogs()]);
+  }, [loadStats, loadLogs]);
+
+  useRefreshSignal(refreshAuditPage);
 
   const applyDatePreset = (preset: 'all' | 'today' | 'last7' | 'thisMonth') => {
     setDatePreset(preset);
@@ -214,6 +232,7 @@ export function AuditLogsPage() {
         editsOnly,
         search,
         categoryMap,
+        staffMap,
       });
       if (exportRows.length === 0) {
         toast.info('No audit events match current filters.');
@@ -250,9 +269,9 @@ export function AuditLogsPage() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const inspectMeta = inspectLog ? getAuditActionMeta(inspectLog.action) : null;
-  const inspectInfo = inspectLog ? buildAuditSummary(inspectLog, categoryMap) : null;
+  const inspectInfo = inspectLog ? buildAuditSummary(inspectLog, categoryMap, staffMap) : null;
   const inspectDiffs = inspectLog
-    ? computeAuditDiff(inspectLog.old_values, inspectLog.new_values, categoryMap)
+    ? computeAuditDiff(inspectLog.old_values, inspectLog.new_values, categoryMap, staffMap)
     : [];
 
   return (
@@ -465,10 +484,24 @@ export function AuditLogsPage() {
                     Cash Correction Unlocked
                   </SelectItem>
                   <SelectItem value="USER_CREATED">Staff Created</SelectItem>
-                  <SelectItem value="USER_ACTIVATED">Staff Activated</SelectItem>
-                  <SelectItem value="USER_DEACTIVATED">Staff Deactivated</SelectItem>
+                  <SelectItem value="USER_ACTIVATED">Account Activated</SelectItem>
+                  <SelectItem value="USER_REACTIVATED">Admin Reactivated</SelectItem>
+                  <SelectItem value="USER_DEACTIVATED">Account Deactivated</SelectItem>
+                  <SelectItem value="MISSED_CLOCKOUT_DEACTIVATED">
+                    Missed Clock-Out Deactivated
+                  </SelectItem>
+                  <SelectItem value="SESSION_ABANDONED_DEACTIVATED">
+                    Abandoned Auto-Deactivated
+                  </SelectItem>
                   <SelectItem value="USER_UPDATED">Staff Updated</SelectItem>
-                  <SelectItem value="USER_PASSWORD_RESET">Password Reset</SelectItem>
+                  <SelectItem value="USER_EMAIL_CHANGED">Email Changed (Admin)</SelectItem>
+                  <SelectItem value="OWN_EMAIL_CHANGED">Own Email Changed</SelectItem>
+                  <SelectItem value="USER_PASSWORD_RESET">Password Reset (Admin)</SelectItem>
+                  <SelectItem value="OWN_PASSWORD_CHANGED">Own Password Changed</SelectItem>
+                  <SelectItem value="COUPON_CREATED">Coupon Created</SelectItem>
+                  <SelectItem value="COUPON_UPDATED">Coupon Updated</SelectItem>
+                  <SelectItem value="COUPON_TOGGLED">Coupon Status Changed</SelectItem>
+                  <SelectItem value="COUPON_DELETED">Coupon Deleted</SelectItem>
                   <SelectItem value="CUSTOMER_UPDATED">Customer Updated</SelectItem>
                   <SelectItem value="CUSTOMER_MERGED">Customer Merged</SelectItem>
                   <SelectItem value="CATEGORY_CREATED">Category Added</SelectItem>
@@ -483,6 +516,7 @@ export function AuditLogsPage() {
                   <SelectItem value="STAFF_CLOCK_OUT">Staff Clock Out</SelectItem>
                   <SelectItem value="STAFF_SALARY_SETTING_SAVED">Salary Rule Saved</SelectItem>
                   <SelectItem value="STAFF_SALARY_ADJUSTED">Salary Adjusted</SelectItem>
+                  <SelectItem value="STAFF_SALARY_RECALCULATED">Salary Recalculated</SelectItem>
                   <SelectItem value="STAFF_SALARY_APPROVED">Salary Approved</SelectItem>
                   <SelectItem value="STAFF_SALARY_PAID">Salary Paid</SelectItem>
                   <SelectItem value="STAFF_PAID_SALARY_CORRECTION">Paid Salary Correction</SelectItem>
@@ -517,6 +551,7 @@ export function AuditLogsPage() {
                   <SelectItem value="STAFF_SALARY_PAYMENT">Salary Payout</SelectItem>
                   <SelectItem value="STAFF_SALARY_ADJUSTMENT">Salary Correction</SelectItem>
                   <SelectItem value="CUSTOMER">Customer</SelectItem>
+                  <SelectItem value="DISCOUNT_COUPON">Discount Coupon</SelectItem>
                   <SelectItem value="CATEGORY">Category</SelectItem>
                   <SelectItem value="SALON_SETTINGS">Salon Settings</SelectItem>
                 </SelectContent>
@@ -611,7 +646,7 @@ export function AuditLogsPage() {
               <div className="divide-y divide-slate-100 md:hidden">
                 {logs.map((log) => {
                   const meta = getAuditActionMeta(log.action);
-                  const info = buildAuditSummary(log, categoryMap);
+                  const info = buildAuditSummary(log, categoryMap, staffMap);
                   return (
                     <button
                       key={log.id}
@@ -632,6 +667,20 @@ export function AuditLogsPage() {
                         </span>
                       </div>
                       <p className="text-sm text-slate-800">{info.summary}</p>
+                      {(info.customerLabel || info.staffLabel) && (
+                        <div className="flex flex-wrap gap-1.5 text-[11px]">
+                          {info.customerLabel && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                              Customer: {info.customerLabel}
+                            </span>
+                          )}
+                          {info.staffLabel && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-900 font-medium">
+                              Staff: {info.staffLabel}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {info.reason && (
                         <p className="text-xs text-slate-600">Reason: {info.reason}</p>
                       )}
@@ -665,7 +714,7 @@ export function AuditLogsPage() {
                   <TableBody>
                     {logs.map((log) => {
                       const meta = getAuditActionMeta(log.action);
-                      const info = buildAuditSummary(log, categoryMap);
+                      const info = buildAuditSummary(log, categoryMap, staffMap);
                       return (
                         <TableRow
                           key={log.id}
@@ -692,6 +741,20 @@ export function AuditLogsPage() {
                           </TableCell>
                           <TableCell className="min-w-[220px] max-w-[400px]">
                             <p className="text-sm text-slate-700 line-clamp-2">{info.summary}</p>
+                            {(info.customerLabel || info.staffLabel || info.serviceLabel) && (
+                              <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                                {info.customerLabel && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                                    Customer: {info.customerLabel}
+                                  </span>
+                                )}
+                                {info.staffLabel && (
+                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-900 font-medium">
+                                    Staff: {info.staffLabel}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {info.reason && (
                               <p className="text-xs text-slate-500 truncate mt-0.5">
                                 Reason: {info.reason}
@@ -765,6 +828,28 @@ export function AuditLogsPage() {
           <div className="space-y-4 min-w-0">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm space-y-1.5">
               <p className="font-medium text-slate-900 break-words">{inspectInfo?.summary}</p>
+              {(inspectInfo?.customerLabel || inspectInfo?.staffLabel || inspectInfo?.serviceLabel) && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs">
+                  {inspectInfo.customerLabel && (
+                    <div className="rounded border border-slate-200 bg-white px-2 py-1">
+                      <span className="text-slate-500 block">Customer</span>
+                      <span className="font-medium text-slate-900">{inspectInfo.customerLabel}</span>
+                    </div>
+                  )}
+                  {inspectInfo.staffLabel && (
+                    <div className="rounded border border-slate-200 bg-white px-2 py-1">
+                      <span className="text-slate-500 block">Assigned Staff</span>
+                      <span className="font-medium text-slate-900">{inspectInfo.staffLabel}</span>
+                    </div>
+                  )}
+                  {inspectInfo.serviceLabel && (
+                    <div className="rounded border border-slate-200 bg-white px-2 py-1">
+                      <span className="text-slate-500 block">Service</span>
+                      <span className="font-medium text-slate-900">{inspectInfo.serviceLabel}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               {inspectInfo?.reason && (
                 <p className="text-xs text-slate-600 break-words">
                   <strong>Reason / Note:</strong> {inspectInfo.reason}

@@ -53,17 +53,17 @@ import { transactionToBillReceipt } from '@/utils/whatsappBill';
 // Shared Helper: include inactive/existing assigned staff inside edit pickers
 // ============================================================================
 function mergeAssignedStaffOptions(
-  activeStaff: StaffOption[],
+  clockedInStaff: StaffOption[],
   transaction: Transaction,
 ): StaffOption[] {
   return [
-    ...activeStaff,
+    ...clockedInStaff,
     ...(transaction.staff_assignments ?? [])
-      .filter((sa) => !activeStaff.some((opt) => opt.id === sa.staff_id))
+      .filter((sa) => !clockedInStaff.some((opt) => opt.id === sa.staff_id))
       .map((sa) => ({
         id: sa.staff_id,
         employee_code: sa.employee_code,
-        full_name: `${sa.full_name} (Inactive)`,
+        full_name: `${sa.full_name} (Historical Assignment)`,
         designation: sa.designation,
       })),
   ];

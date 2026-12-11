@@ -28,6 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { listApprovalRequests, reviewApprovalRequest } from '@/services/approvalService';
 import { listCategories } from '@/services/categoryService';
 import type { ApprovalRequest, Category, TransactionSnapshot } from '@/types/database';
@@ -72,6 +73,8 @@ export function ApprovalsPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useRefreshSignal(loadData);
 
   const counts = useMemo(() => {
     return {

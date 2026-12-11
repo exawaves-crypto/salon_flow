@@ -28,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import {
   authorizeCashClosingCorrection,
   listCashClosings,
@@ -100,6 +101,8 @@ export function AdminCashClosingsPage() {
   useEffect(() => {
     loadClosings();
   }, [loadClosings]);
+
+  useRefreshSignal(loadClosings);
 
   const handleReview = async () => {
     if (!reviewTarget) return;

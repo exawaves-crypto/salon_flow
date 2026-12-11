@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { listCategories } from '@/services/categoryService';
 import { getFinancialReportSummary } from '@/services/dashboardService';
 import { exportFinancialReport } from '@/services/exportService';
@@ -142,6 +143,8 @@ export function FinancialReportsPage() {
   useEffect(() => {
     loadReport();
   }, [loadReport]);
+
+  useRefreshSignal(loadReport);
 
   const handleExport = async (format: 'csv' | 'xlsx' | 'pdf') => {
     if (!report) return;

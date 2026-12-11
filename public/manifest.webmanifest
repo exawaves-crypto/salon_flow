@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Lovely Salon — SalonFlow ERP",
-  "short_name": "Lovely Salon",
+  "name": "SalonFlow ERP",
+  "short_name": "SalonFlow ERP",
   "description": "Manage daily salon income, WhatsApp thermal receipts, coupons, staff payroll, and cash closing.",
   "start_url": "/",
   "scope": "/",

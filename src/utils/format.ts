@@ -197,6 +197,7 @@ export async function requestBrowserLocation(): Promise<BrowserGpsReading> {
 export type DatePreset =
   | 'today'
   | 'yesterday'
+  | 'thisWeek'
   | 'last7'
   | 'thisMonth'
   | 'lastMonth'
@@ -323,6 +324,12 @@ export function getPresetDateRange(
     case 'yesterday': {
       const yest = shiftISTDate(today, -1);
       return { startDate: yest, endDate: yest };
+    }
+    case 'thisWeek': {
+      const [ty, tm, td] = today.split('-').map(Number);
+      const dayOfWeek = new Date(Date.UTC(ty, tm - 1, td)).getUTCDay(); // 0=Sun..6=Sat
+      const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      return { startDate: shiftISTDate(today, mondayOffset), endDate: today };
     }
     case 'last7':
       return { startDate: shiftISTDate(today, -6), endDate: today };

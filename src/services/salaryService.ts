@@ -19,6 +19,28 @@ export async function listAttendanceForDate(workDate: string): Promise<StaffDail
   return (data ?? []) as StaffDailyAttendance[];
 }
 
+export async function listAttendanceRange(params: {
+  startDate: string;
+  endDate: string;
+  staffId?: string;
+}): Promise<StaffDailyAttendance[]> {
+  let query = supabase
+    .from('staff_daily_attendance')
+    .select('*')
+    .gte('work_date', params.startDate)
+    .lte('work_date', params.endDate)
+    .order('work_date', { ascending: false })
+    .order('clock_in_at', { ascending: false });
+
+  if (params.staffId && params.staffId !== 'ALL') {
+    query = query.eq('staff_id', params.staffId);
+  }
+
+  const { data, error } = await query.limit(1000);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as StaffDailyAttendance[];
+}
+
 export async function getMyStaffPortalSummary(): Promise<StaffPortalSummary> {
   const { data, error } = await supabase.rpc('get_my_staff_portal_summary');
   if (error) throw new Error(error.message);
@@ -56,14 +78,29 @@ export async function staffClockOut(
 export async function calculateDailySalaries(
   workDate: string,
   staffId?: string,
+  recalculateApproved = false,
 ): Promise<StaffDailySalary[]> {
   const { data, error } = await supabase.rpc('calculate_staff_daily_salaries', {
     p_work_date: workDate,
     p_staff_id: staffId || null,
+    p_recalculate_approved: recalculateApproved,
   });
 
   if (error) throw new Error(error.message);
   return (data ?? []) as StaffDailySalary[];
+}
+
+export async function recalculateDailySalaryRow(
+  dailySalaryId: string,
+  reason?: string,
+): Promise<StaffDailySalary> {
+  const { data, error } = await supabase.rpc('recalculate_staff_daily_salary_row', {
+    p_daily_salary_id: dailySalaryId,
+    p_reason: reason?.trim() || null,
+  });
+
+  if (error) throw new Error(error.message);
+  return data as StaffDailySalary;
 }
 
 export async function listDailySalaries(filters: {

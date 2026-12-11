@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { cashClosingSchema } from '@/schemas';
 import {
   getCashClosingPreview,
@@ -107,6 +108,17 @@ export function CashClosingPage() {
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
+
+  const refreshCashClosing = useCallback(async () => {
+    await Promise.all([
+      closingDate && /^\d{4}-\d{2}-\d{2}$/.test(closingDate)
+        ? loadPreview(closingDate)
+        : Promise.resolve(),
+      loadHistory(),
+    ]);
+  }, [closingDate, loadPreview, loadHistory]);
+
+  useRefreshSignal(refreshCashClosing);
 
   const cashIncome = Number(preview?.total_cash_income ?? 0);
   const cashExpenses = Number(preview?.total_cash_expenses ?? 0);

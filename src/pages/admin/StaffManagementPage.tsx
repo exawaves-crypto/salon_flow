@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Edit,
   Eye,
@@ -10,6 +11,7 @@ import {
   Phone,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserMinus,
@@ -47,6 +49,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
+import { triggerSessionWatchdog } from '@/services/authService';
 import {
   createStaffLoginAccount,
   deleteStaffMember,
@@ -59,9 +63,10 @@ import {
   SALARY_METHOD_LABELS,
   toggleStaffLoginStatus,
   updateStaffEmploymentStatus,
+  updateStaffLoginEmail,
 } from '@/services/staffService';
 import type { StaffEmploymentStatus, StaffProfile, StaffSalarySetting } from '@/types/database';
-import { formatISTDate } from '@/utils/format';
+import { formatISTDate, formatISTDateTime } from '@/utils/format';
 
 export function StaffManagementPage() {
   const [searchParams] = useSearchParams();
@@ -85,6 +90,8 @@ export function StaffManagementPage() {
   const [loginTarget, setLoginTarget] = useState<StaffProfile | null>(null);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [confirmLoginPassword, setConfirmLoginPassword] = useState('');
+  const [requirePwChange, setRequirePwChange] = useState(true);
   const [savingLogin, setSavingLogin] = useState(false);
 
   // Permanent Delete Confirmation Dialog
@@ -98,6 +105,7 @@ export function StaffManagementPage() {
     setLoading(true);
     setLoadError(null);
     try {
+      await triggerSessionWatchdog();
       const data = await listStaffProfiles();
       setStaffList(data);
     } catch (err) {
@@ -112,6 +120,8 @@ export function StaffManagementPage() {
   useEffect(() => {
     loadStaff();
   }, [loadStaff]);
+
+  useRefreshSignal(loadStaff);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -186,6 +196,8 @@ export function StaffManagementPage() {
     setLoginTarget(staff);
     setLoginEmail(staff.login_account?.email || staff.email || '');
     setLoginPassword('');
+    setConfirmLoginPassword('');
+    setRequirePwChange(true);
   };
 
   const handleCreateLogin = async () => {
@@ -235,16 +247,65 @@ export function StaffManagementPage() {
       toast.error('New password must be at least 8 characters.');
       return;
     }
+    if (loginPassword !== confirmLoginPassword) {
+      toast.error('Temporary password and confirmation do not match.');
+      return;
+    }
     setSavingLogin(true);
     try {
-      await resetStaffLoginPassword(loginTarget.id, loginPassword);
-      toast.success(`Password updated for ${loginTarget.full_name}`);
+      await resetStaffLoginPassword(loginTarget.id, loginPassword, {
+        confirmPassword: confirmLoginPassword,
+        requirePasswordChange: requirePwChange,
+      });
+      toast.success(
+        `Password updated for ${loginTarget.full_name}${requirePwChange ? ' (required to change on next login)' : ''}`,
+      );
       setLoginPassword('');
+      setConfirmLoginPassword('');
       setLoginTarget(null);
+      await loadStaff();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to reset password');
     } finally {
       setSavingLogin(false);
+    }
+  };
+
+  const handleUpdateLoginEmail = async () => {
+    if (!loginTarget?.login_account) return;
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast.error('Please enter a valid email address.');
+      return;
+    }
+    if (cleanEmail === loginTarget.login_account.email.trim().toLowerCase()) {
+      toast.info('Email is unchanged.');
+      return;
+    }
+    setSavingLogin(true);
+    try {
+      await updateStaffLoginEmail(loginTarget.id, cleanEmail);
+      toast.success(`Login email updated directly to ${cleanEmail} (no confirmation email sent).`);
+      setLoginTarget(null);
+      await loadStaff();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update login email');
+    } finally {
+      setSavingLogin(false);
+    }
+  };
+
+  const handleQuickReactivate = async (staff: StaffProfile) => {
+    if (togglingStaffId === staff.id) return;
+    setTogglingStaffId(staff.id);
+    try {
+      await toggleStaffLoginStatus(staff.id, true);
+      toast.success(`${staff.full_name} account reactivated.`);
+      await loadStaff();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to reactivate account');
+    } finally {
+      setTogglingStaffId(null);
     }
   };
 
@@ -463,17 +524,25 @@ export function StaffManagementPage() {
                           <Badge variant={statusBadgeVariant(s.employment_status)}>
                             {EMPLOYMENT_STATUS_LABELS[s.employment_status]}
                           </Badge>
-                          <div className="mt-1">
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
                             {s.login_account ? (
-                              <Badge
-                                variant={s.login_account.is_active ? 'outline' : 'secondary'}
-                                className="text-[10px]"
-                              >
-                                {s.login_account.role === 'RECEPTIONIST'
-                                  ? 'Receptionist'
-                                  : 'Portal'}{' '}
-                                &middot; {s.login_account.is_active ? 'Active' : 'Disabled'}
-                              </Badge>
+                              s.login_account.requires_admin_reactivation ||
+                              s.login_account.account_status === 'REQUIRES_ADMIN_REACTIVATION' ? (
+                                <Badge variant="destructive" className="text-[10px]">
+                                  <AlertTriangle className="h-3 w-3 mr-1" />
+                                  Requires Reactivation
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant={s.login_account.is_active ? 'outline' : 'secondary'}
+                                  className="text-[10px]"
+                                >
+                                  {s.login_account.role === 'RECEPTIONIST'
+                                    ? 'Receptionist'
+                                    : 'Portal'}{' '}
+                                  &middot; {s.login_account.is_active ? 'Active' : 'Deactivated'}
+                                </Badge>
+                              )
                             ) : (
                               <span className="text-[11px] text-slate-400">No login</span>
                             )}
@@ -481,6 +550,20 @@ export function StaffManagementPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1.5">
+                            {s.login_account &&
+                              (s.login_account.requires_admin_reactivation ||
+                                s.login_account.account_status === 'REQUIRES_ADMIN_REACTIVATION') && (
+                                <Button
+                                  size="sm"
+                                  variant="emerald"
+                                  disabled={togglingStaffId === s.id}
+                                  onClick={() => handleQuickReactivate(s)}
+                                  title="Manually reactivate account after abandoned session"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                  Reactivate
+                                </Button>
+                              )}
                             <Button size="sm" variant="outline" asChild>
                               <Link to={`/admin/staff/${s.id}`}>View Profile</Link>
                             </Button>
@@ -568,13 +651,21 @@ export function StaffManagementPage() {
                           {EMPLOYMENT_STATUS_LABELS[s.employment_status]}
                         </Badge>
                         {s.login_account ? (
-                          <Badge
-                            variant={s.login_account.is_active ? 'outline' : 'secondary'}
-                            className="text-[10px]"
-                          >
-                            {s.login_account.role === 'RECEPTIONIST' ? 'Receptionist' : 'Portal'}{' '}
-                            &middot; {s.login_account.is_active ? 'Active' : 'Disabled'}
-                          </Badge>
+                          s.login_account.requires_admin_reactivation ||
+                          s.login_account.account_status === 'REQUIRES_ADMIN_REACTIVATION' ? (
+                            <Badge variant="destructive" className="text-[10px]">
+                              <AlertTriangle className="h-3 w-3 mr-1" />
+                              Requires Reactivation
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant={s.login_account.is_active ? 'outline' : 'secondary'}
+                              className="text-[10px]"
+                            >
+                              {s.login_account.role === 'RECEPTIONIST' ? 'Receptionist' : 'Portal'}{' '}
+                              &middot; {s.login_account.is_active ? 'Active' : 'Deactivated'}
+                            </Badge>
+                          )
                         ) : (
                           <span className="text-[11px] text-slate-400">No login</span>
                         )}
@@ -593,6 +684,19 @@ export function StaffManagementPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-2 pt-1">
+                      {s.login_account &&
+                        (s.login_account.requires_admin_reactivation ||
+                          s.login_account.account_status === 'REQUIRES_ADMIN_REACTIVATION') && (
+                          <Button
+                            size="sm"
+                            variant="emerald"
+                            disabled={togglingStaffId === s.id}
+                            onClick={() => handleQuickReactivate(s)}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            Reactivate Login
+                          </Button>
+                        )}
                       <Button size="sm" variant="outline" asChild className="flex-1">
                         <Link to={`/admin/staff/${s.id}`}>View Profile</Link>
                       </Button>
@@ -727,59 +831,145 @@ export function StaffManagementPage() {
 
           {loginTarget?.login_account ? (
             <div className="space-y-4">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
+              {loginTarget.login_account.requires_admin_reactivation && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                    Requires Admin Reactivation
+                  </p>
+                  <p>
+                    {loginTarget.login_account.deactivated_reason ||
+                      'Clocked in and missed Clock-Out after shop closing time.'}
+                    {loginTarget.login_account.abandoned_at
+                      ? ` (${formatISTDateTime(loginTarget.login_account.abandoned_at)})`
+                      : ''}
+                  </p>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Login Email</span>
-                  <Badge variant={loginTarget.login_account.is_active ? 'success' : 'secondary'}>
-                    {loginTarget.login_account.is_active ? 'Active' : 'Disabled'}
+                  <span className="text-slate-500">Account Status</span>
+                  <Badge
+                    variant={
+                      loginTarget.login_account.requires_admin_reactivation
+                        ? 'destructive'
+                        : loginTarget.login_account.is_active
+                          ? 'success'
+                          : 'secondary'
+                    }
+                  >
+                    {loginTarget.login_account.requires_admin_reactivation
+                      ? 'Requires Admin Reactivation'
+                      : loginTarget.login_account.is_active
+                        ? 'Active'
+                        : 'Deactivated'}
                   </Badge>
                 </div>
-                <p className="font-semibold text-slate-900">{loginTarget.login_account.email}</p>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-staff-login-email">Registered Login Email</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="edit-staff-login-email"
+                      type="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      className="bg-white"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        savingLogin ||
+                        loginEmail.trim().toLowerCase() ===
+                          loginTarget.login_account.email.trim().toLowerCase()
+                      }
+                      onClick={handleUpdateLoginEmail}
+                    >
+                      Update Email
+                    </Button>
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="reset-staff-pw">Reset Password (min 8 chars)</Label>
-                <div className="relative">
-                  <Input
-                    id="reset-staff-pw"
-                    type={showLoginPassword ? 'text' : 'password'}
-                    placeholder="Enter new password..."
-                    className="pr-11"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginPassword((prev) => !prev)}
-                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-                  >
-                    {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+              <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="reset-staff-pw">Temporary Password (min 8 chars)</Label>
+                  <div className="relative">
+                    <Input
+                      id="reset-staff-pw"
+                      type={showLoginPassword ? 'text' : 'password'}
+                      placeholder="Enter new temporary password..."
+                      className="pr-11"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((prev) => !prev)}
+                      aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
-                {loginPassword.length > 0 && loginPassword.length < 8 && (
-                  <p className="text-xs text-amber-700">
-                    Enter at least {8 - loginPassword.length} more character(s) to enable Update Password.
-                  </p>
-                )}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="confirm-staff-pw">Confirm Temporary Password</Label>
+                  <Input
+                    id="confirm-staff-pw"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    placeholder="Re-enter temporary password..."
+                    value={confirmLoginPassword}
+                    onChange={(e) => setConfirmLoginPassword(e.target.value)}
+                  />
+                  {loginPassword.length > 0 && loginPassword.length < 8 && (
+                    <p className="text-xs text-amber-700">
+                      Enter at least {8 - loginPassword.length} more character(s).
+                    </p>
+                  )}
+                  {confirmLoginPassword.length > 0 && loginPassword !== confirmLoginPassword && (
+                    <p className="text-xs text-rose-600">Passwords do not match.</p>
+                  )}
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requirePwChange}
+                    onChange={(e) => setRequirePwChange(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-primary"
+                  />
+                  Require user to change this temporary password at next login
+                </label>
               </div>
 
               <DialogFooter className="flex-col sm:flex-row gap-2">
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={loginTarget.login_account.is_active ? 'outline' : 'emerald'}
                   disabled={savingLogin}
                   onClick={handleToggleLoginActive}
                 >
-                  {loginTarget.login_account.is_active ? 'Disable Login' : 'Enable Login'}
+                  {loginTarget.login_account.requires_admin_reactivation
+                    ? 'Reactivate Account'
+                    : loginTarget.login_account.is_active
+                      ? 'Disable Login'
+                      : 'Enable Login'}
                 </Button>
                 <Button
                   type="button"
-                  disabled={savingLogin || loginPassword.length < 8}
+                  disabled={
+                    savingLogin ||
+                    loginPassword.length < 8 ||
+                    loginPassword !== confirmLoginPassword
+                  }
                   onClick={handleResetLoginPassword}
                 >
                   {savingLogin && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Update Password
+                  Reset Password
                 </Button>
               </DialogFooter>
             </div>

@@ -121,6 +121,41 @@ export const salonSettingsSchema = z
     path: ['closing_time'],
   });
 
+export const changeOwnPasswordSchema = z
+  .object({
+    current_password: z.string().min(1, 'Current password is required'),
+    new_password: z.string().min(8, 'New password must be at least 8 characters'),
+    confirm_password: z.string().min(8, 'Confirm your new password'),
+  })
+  .refine((data) => data.new_password === data.confirm_password, {
+    message: 'New passwords do not match',
+    path: ['confirm_password'],
+  })
+  .refine((data) => data.new_password !== data.current_password, {
+    message: 'New password must be different from current password',
+    path: ['new_password'],
+  });
+
+export const changeOwnEmailSchema = z.object({
+  email: z.string().trim().email('Valid email address is required'),
+  current_password: z.string().min(1, 'Current password is required to change email'),
+});
+
+export const adminResetPasswordSchema = z
+  .object({
+    password: z.string().min(8, 'Temporary password must be at least 8 characters').max(72),
+    confirm_password: z.string().min(8, 'Please confirm the temporary password').max(72),
+    require_password_change: z.boolean().default(true),
+  })
+  .refine((data) => data.password === data.confirm_password, {
+    message: 'Passwords do not match',
+    path: ['confirm_password'],
+  });
+
+export const adminUpdateEmailSchema = z.object({
+  email: z.string().trim().email('Valid email address is required'),
+});
+
 export const changePasswordSchema = z
   .object({
     new_password: z.string().min(8, 'Password must be at least 8 characters'),
@@ -250,6 +285,20 @@ export const attendanceSettingsSchema = z
       .number({ invalid_type_error: 'Enter minimum half-day hours' })
       .positive('Must be greater than 0 hours')
       .max(24, 'Cannot exceed 24 hours'),
+    inactivity_timeout_minutes: z.coerce
+      .number({ invalid_type_error: 'Enter session timeout in minutes' })
+      .int('Timeout must be a whole number of minutes')
+      .min(5, 'Minimum session timeout is 5 minutes')
+      .max(1440, 'Maximum session timeout is 1440 minutes (24 hours)')
+      .optional(),
+    auto_deactivate_abandoned_sessions: z.boolean().optional(),
+    clockout_grace_minutes: z.coerce
+      .number({ invalid_type_error: 'Enter grace period in minutes' })
+      .int('Grace period must be a whole number of minutes')
+      .min(0, 'Minimum grace period is 0 minutes')
+      .max(240, 'Maximum grace period is 240 minutes (4 hours)')
+      .optional(),
+    auto_deactivate_missed_clockout: z.boolean().optional(),
   })
   .refine((data) => data.full_day_min_hours >= data.half_day_min_hours, {
     message: 'Full-day hours must be greater than or equal to half-day hours',

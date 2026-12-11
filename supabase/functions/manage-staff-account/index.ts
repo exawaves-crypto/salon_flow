@@ -17,10 +17,12 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 interface ManageStaffAccountPayload {
-  action?: 'create_login' | 'toggle_status' | 'reset_password' | 'sync_role' | 'delete_staff';
+  action?: 'create_login' | 'toggle_status' | 'reset_password' | 'sync_role' | 'delete_staff' | 'update_email';
   staff_id?: string;
   email?: string;
   password?: string;
+  confirm_password?: string;
+  require_password_change?: boolean;
   is_active?: boolean;
 }
 
@@ -393,7 +395,14 @@ Deno.serve(async (req: Request) => {
 
       const { data: updated, error: updErr } = await adminClient
         .from('profiles')
-        .update({ is_active: nextActive })
+        .update({
+          is_active: nextActive,
+          account_status: nextActive ? 'ACTIVE' : 'DEACTIVATED',
+          requires_admin_reactivation: false,
+          abandoned_at: nextActive ? null : targetProfile.abandoned_at,
+          deactivated_at: nextActive ? null : new Date().toISOString(),
+          deactivated_reason: nextActive ? null : 'Manual Admin deactivation',
+        })
         .eq('id', targetProfileId)
         .select('*')
         .single();
@@ -405,15 +414,33 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: updErr.message }, 400);
       }
 
+      const wasAbandoned = Boolean(targetProfile.requires_admin_reactivation);
+      const actionName = nextActive
+        ? (wasAbandoned ? 'USER_REACTIVATED' : 'USER_ACTIVATED')
+        : 'USER_DEACTIVATED';
+
       const { error: auditErr } = await adminClient.from('audit_logs').insert({
         user_id: caller.id,
         user_role: 'ADMIN',
-        action: nextActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+        action: actionName,
         entity_type: 'PROFILE',
         entity_id: targetProfileId,
-        old_values: { is_active: targetProfile.is_active },
-        new_values: { is_active: nextActive },
-        metadata: { employee_code: staff.employee_code },
+        old_values: {
+          is_active: targetProfile.is_active,
+          account_status: targetProfile.account_status ?? (targetProfile.is_active ? 'ACTIVE' : 'DEACTIVATED'),
+          requires_admin_reactivation: Boolean(targetProfile.requires_admin_reactivation),
+        },
+        new_values: {
+          is_active: nextActive,
+          account_status: nextActive ? 'ACTIVE' : 'DEACTIVATED',
+          requires_admin_reactivation: false,
+        },
+        metadata: {
+          employee_code: staff.employee_code,
+          staff_name: staff.full_name,
+          full_name: staff.full_name,
+          reactivated_from_abandoned: nextActive && wasAbandoned,
+        },
       });
       if (auditErr) {
         console.error('Failed to log staff toggle_status audit event:', auditErr.message);
@@ -422,11 +449,100 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ profile: updated });
     }
 
+    if (body.action === 'update_email') {
+      const nextEmail = String(body.email ?? '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+        return jsonResponse({ error: 'Please enter a valid email address.' }, 400);
+      }
+
+      const currentEmail = String(targetProfile.email || '').trim().toLowerCase();
+      if (nextEmail === currentEmail) {
+        return jsonResponse({ error: 'New email is identical to the current email.' }, 400);
+      }
+
+      const { data: dupProfile } = await adminClient
+        .from('profiles')
+        .select('id')
+        .ilike('email', nextEmail)
+        .neq('id', targetProfileId)
+        .maybeSingle();
+
+      if (dupProfile) {
+        return jsonResponse({ error: 'This email address is already registered to another user.' }, 409);
+      }
+
+      const { data: dupStaff } = await adminClient
+        .from('staff_profiles')
+        .select('id')
+        .ilike('email', nextEmail)
+        .neq('id', staff.id)
+        .maybeSingle();
+
+      if (dupStaff) {
+        return jsonResponse({ error: 'This email address is already assigned to another staff profile.' }, 409);
+      }
+
+      const { error: authEmailErr } = await adminClient.auth.admin.updateUserById(targetProfileId, {
+        email: nextEmail,
+        email_confirm: true,
+      });
+
+      if (authEmailErr) {
+        return jsonResponse({ error: authEmailErr.message }, 400);
+      }
+
+      const { data: updatedProfile, error: profEmailErr } = await adminClient
+        .from('profiles')
+        .update({ email: nextEmail })
+        .eq('id', targetProfileId)
+        .select('*')
+        .single();
+
+      if (profEmailErr) {
+        await adminClient.auth.admin.updateUserById(targetProfileId, {
+          email: currentEmail,
+          email_confirm: true,
+        });
+        return jsonResponse({ error: profEmailErr.message }, 500);
+      }
+
+      await adminClient
+        .from('staff_profiles')
+        .update({ email: nextEmail })
+        .eq('id', staff.id);
+
+      const { error: auditErr } = await adminClient.from('audit_logs').insert({
+        user_id: caller.id,
+        user_role: 'ADMIN',
+        action: 'USER_EMAIL_CHANGED',
+        entity_type: 'PROFILE',
+        entity_id: targetProfileId,
+        old_values: { email: targetProfile.email },
+        new_values: { email: nextEmail },
+        metadata: {
+          employee_code: staff.employee_code,
+          staff_name: staff.full_name,
+          full_name: staff.full_name,
+          email_confirmation_sent: false,
+        },
+      });
+      if (auditErr) {
+        console.error('Failed to log USER_EMAIL_CHANGED audit event:', auditErr.message);
+      }
+
+      return jsonResponse({ profile: updatedProfile });
+    }
+
     if (body.action === 'reset_password') {
       const newPassword = body.password ?? '';
       if (newPassword.length < 8) {
         return jsonResponse({ error: 'New password must be at least 8 characters.' }, 400);
       }
+      if (body.confirm_password !== undefined && newPassword !== body.confirm_password) {
+        return jsonResponse({ error: 'Temporary password and confirmation do not match.' }, 400);
+      }
+
+      const requireChange = Boolean(body.require_password_change);
 
       const { error: pwErr } = await adminClient.auth.admin.updateUserById(targetProfileId, {
         password: newPassword,
@@ -436,19 +552,30 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: pwErr.message }, 400);
       }
 
+      await adminClient
+        .from('profiles')
+        .update({ must_change_password: requireChange })
+        .eq('id', targetProfileId);
+
       const { error: auditErr } = await adminClient.from('audit_logs').insert({
         user_id: caller.id,
         user_role: 'ADMIN',
         action: 'USER_PASSWORD_RESET',
         entity_type: 'PROFILE',
         entity_id: targetProfileId,
-        metadata: { employee_code: staff.employee_code, email: targetProfile.email },
+        metadata: {
+          employee_code: staff.employee_code,
+          staff_name: staff.full_name,
+          full_name: staff.full_name,
+          email: targetProfile.email,
+          require_password_change: requireChange,
+        },
       });
       if (auditErr) {
         console.error('Failed to log staff password reset audit event:', auditErr.message);
       }
 
-      return jsonResponse({ ok: true });
+      return jsonResponse({ ok: true, must_change_password: requireChange });
     }
 
     return jsonResponse({ error: 'Unsupported action' }, 400);

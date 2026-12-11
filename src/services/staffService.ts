@@ -76,12 +76,25 @@ export async function listStaffProfiles(): Promise<StaffProfile[]> {
 
   const loginMap = new Map<
     string,
-    { id: string; email: string; is_active: boolean; role?: 'ADMIN' | 'RECEPTIONIST' | 'STAFF' }
+    {
+      id: string;
+      email: string;
+      is_active: boolean;
+      role?: 'ADMIN' | 'RECEPTIONIST' | 'STAFF';
+      account_status?: 'ACTIVE' | 'DEACTIVATED' | 'REQUIRES_ADMIN_REACTIVATION';
+      requires_admin_reactivation?: boolean;
+      must_change_password?: boolean;
+      abandoned_at?: string | null;
+      deactivated_at?: string | null;
+      deactivated_reason?: string | null;
+    }
   >();
   if (linkedProfileIds.length > 0) {
     const { data: loginRows, error: loginErr } = await supabase
       .from('profiles')
-      .select('id, email, is_active, role')
+      .select(
+        'id, email, is_active, role, account_status, requires_admin_reactivation, must_change_password, abandoned_at, deactivated_at, deactivated_reason',
+      )
       .in('id', linkedProfileIds);
     if (loginErr) throw new Error(loginErr.message);
     (
@@ -90,6 +103,12 @@ export async function listStaffProfiles(): Promise<StaffProfile[]> {
         email: string;
         is_active: boolean;
         role: 'ADMIN' | 'RECEPTIONIST' | 'STAFF';
+        account_status?: 'ACTIVE' | 'DEACTIVATED' | 'REQUIRES_ADMIN_REACTIVATION';
+        requires_admin_reactivation?: boolean;
+        must_change_password?: boolean;
+        abandoned_at?: string | null;
+        deactivated_at?: string | null;
+        deactivated_reason?: string | null;
       }>
     ).forEach((lr) => {
       loginMap.set(lr.id, lr);
@@ -160,18 +179,39 @@ export async function toggleStaffLoginStatus(
 export async function resetStaffLoginPassword(
   staffId: string,
   password: string,
+  options?: { confirmPassword?: string; requirePasswordChange?: boolean },
 ): Promise<void> {
   const { data, error } = await supabase.functions.invoke('manage-staff-account', {
     body: {
       action: 'reset_password',
       staff_id: staffId,
       password,
+      confirm_password: options?.confirmPassword,
+      require_password_change: options?.requirePasswordChange ?? false,
     },
   });
   if (error) {
     throw new Error(await extractStaffEdgeError(error, 'Failed to reset password'));
   }
   if (data?.error) throw new Error(data.error);
+}
+
+export async function updateStaffLoginEmail(
+  staffId: string,
+  email: string,
+): Promise<{ id: string; email: string; is_active: boolean }> {
+  const { data, error } = await supabase.functions.invoke('manage-staff-account', {
+    body: {
+      action: 'update_email',
+      staff_id: staffId,
+      email: email.trim().toLowerCase(),
+    },
+  });
+  if (error) {
+    throw new Error(await extractStaffEdgeError(error, 'Failed to update login email'));
+  }
+  if (data?.error) throw new Error(data.error);
+  return data.profile as { id: string; email: string; is_active: boolean };
 }
 
 export async function syncStaffLoginRole(staffId: string): Promise<void> {

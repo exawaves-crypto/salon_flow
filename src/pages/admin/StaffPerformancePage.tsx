@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { listCategories } from '@/services/categoryService';
 import { getStaffPerformanceSummary, listStaffProfiles } from '@/services/staffService';
 import type { Category, StaffPerformanceSummary, StaffProfile } from '@/types/database';
@@ -98,6 +99,8 @@ export function StaffPerformancePage() {
   useEffect(() => {
     loadPerformance();
   }, [loadPerformance]);
+
+  useRefreshSignal(loadPerformance);
 
   const handlePresetClick = (next: DatePreset) => {
     setPreset(next);

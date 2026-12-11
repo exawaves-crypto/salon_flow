@@ -34,6 +34,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/hooks/useAuth';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { listPendingRequestMap } from '@/services/approvalService';
 import { listCategories } from '@/services/categoryService';
 import { exportTransactions } from '@/services/exportService';
@@ -168,6 +169,8 @@ export function TransactionsPage() {
   useEffect(() => {
     fetchTransactions();
   }, [fetchTransactions]);
+
+  useRefreshSignal(fetchTransactions);
 
   const handleSort = (column: 'transaction_date' | 'amount') => {
     if (sortBy === column) {

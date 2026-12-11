@@ -120,11 +120,12 @@ export function StaffAssignmentSection({
       <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 space-y-1.5">
         <p className="font-semibold flex items-center gap-1.5">
           <Users className="h-4 w-4 text-amber-600" />
-          No Active Staff Profiles Configured
+          No Stylists Currently Clocked In
         </p>
         <p>
-          Income entries can still be saved, or an Admin can add active staff in Staff Management so
-          services and commissions are attributed automatically.
+          Only active staff who are currently clocked in today (and have not clocked out) can be
+          assigned to services. Ask stylists to clock in from their portal, or save without staff
+          assignment if applicable.
         </p>
         {isAdmin && (
           <Button asChild size="sm" variant="outline" className="bg-white mt-1">
@@ -138,11 +139,16 @@ export function StaffAssignmentSection({
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Users className="h-4 w-4 text-primary" />
-          <span className="text-sm font-semibold text-slate-900">
-            Service Staff Assignment {required ? '*' : '(Optional)'}
-          </span>
+        <div>
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-primary" />
+            <span className="text-sm font-semibold text-slate-900">
+              Service Staff Assignment {required ? '*' : '(Optional)'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Showing active stylists currently clocked in today
+          </p>
         </div>
         {assignments.length > 0 && (
           <Badge variant={allocationError ? 'destructive' : 'success'} className="text-[11px]">

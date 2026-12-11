@@ -98,12 +98,18 @@ export async function updateReceptionistProfile(
   return data.profile as Profile;
 }
 
-export async function resetReceptionistPassword(userId: string, newPassword: string): Promise<void> {
+export async function resetReceptionistPassword(
+  userId: string,
+  newPassword: string,
+  options?: { confirmPassword?: string; requirePasswordChange?: boolean },
+): Promise<void> {
   const { data, error } = await supabase.functions.invoke('manage-receptionist', {
     body: {
       action: 'reset_password',
       user_id: userId,
       new_password: newPassword,
+      confirm_password: options?.confirmPassword,
+      require_password_change: options?.requirePasswordChange ?? false,
     },
   });
 
@@ -111,4 +117,23 @@ export async function resetReceptionistPassword(userId: string, newPassword: str
     throw new Error(await extractEdgeFunctionError(error, 'Failed to reset receptionist password'));
   }
   if (data?.error) throw new Error(data.error);
+}
+
+export async function updateReceptionistEmail(
+  userId: string,
+  email: string,
+): Promise<Profile> {
+  const { data, error } = await supabase.functions.invoke('manage-receptionist', {
+    body: {
+      action: 'update_email',
+      user_id: userId,
+      email: email.trim().toLowerCase(),
+    },
+  });
+
+  if (error) {
+    throw new Error(await extractEdgeFunctionError(error, 'Failed to update receptionist email'));
+  }
+  if (data?.error) throw new Error(data.error);
+  return data.profile as Profile;
 }

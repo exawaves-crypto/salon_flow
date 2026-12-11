@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -9,6 +9,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import { Navigate, useLocation } from 'react-router-dom';
@@ -23,12 +24,11 @@ import { COMPANY_INFO } from '@/config/company';
 import { useAuth } from '@/hooks/useAuth';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { getDashboardPathForRole } from '@/routes/ProtectedRoute';
-import { forgotPasswordSchema, loginSchema } from '@/schemas';
-import { fetchOwnProfile, requestPasswordReset, signInWithPassword } from '@/services/authService';
+import { loginSchema } from '@/schemas';
+import { fetchOwnProfile, signInWithPassword } from '@/services/authService';
 import type { UserRole } from '@/types/database';
 
 type LoginFormValues = z.infer<typeof loginSchema>;
-type ForgotFormValues = z.infer<typeof forgotPasswordSchema>;
 
 function isSafeRolePath(role: UserRole, pathname: string): boolean {
   if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname === '/login') {
@@ -50,16 +50,14 @@ export function LoginPage() {
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [resetSent, setResetSent] = useState(false);
+
+  useEffect(() => {
+    document.title = 'SalonFlow ERP';
+  }, []);
 
   const loginForm = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { email: '', password: '' },
-  });
-
-  const forgotForm = useForm<ForgotFormValues>({
-    resolver: zodResolver(forgotPasswordSchema),
-    defaultValues: { email: '' },
   });
 
   if (!loading && session && profile && profile.is_active) {
@@ -83,29 +81,16 @@ export function LoginPage() {
       const userId = authData.user?.id;
       if (userId) {
         const prof = await fetchOwnProfile(userId);
-        if (prof && prof.is_active) {
+        if (prof && prof.is_active && !prof.requires_admin_reactivation) {
           toast.success('Signed in successfully');
         }
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Invalid login credentials');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const onForgot = async (values: ForgotFormValues) => {
-    if (!isSupabaseConfigured) {
-      toast.error('Supabase environment variables are not configured.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await requestPasswordReset(values.email);
-      setResetSent(true);
-      toast.success('Password reset email sent. Check your inbox.');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to send reset email');
+      const rawMsg = err instanceof Error ? err.message : 'Invalid login credentials';
+      const friendlyMsg = rawMsg.toLowerCase().includes('banned')
+        ? 'Your account is deactivated or requires Admin reactivation. Contact the salon administrator.'
+        : rawMsg;
+      toast.error(friendlyMsg);
     } finally {
       setSubmitting(false);
     }
@@ -184,12 +169,12 @@ export function LoginPage() {
             <div className="h-1.5 w-full bg-gradient-to-r from-[#B88416] via-[#F4D56B] to-[#B88416]" />
             <CardHeader className="space-y-1.5 pb-4">
               <CardTitle className="text-xl font-bold text-slate-900">
-                {mode === 'login' ? 'Welcome Back!' : 'Reset password'}
+                {mode === 'login' ? 'Welcome Back!' : 'In-App Password Help'}
               </CardTitle>
               <CardDescription>
                 {mode === 'login'
                   ? `Sign in to access the ${COMPANY_INFO.clientName} dashboard.`
-                  : 'Enter your registered email to receive a password reset link.'}
+                  : 'Password resets are managed directly by your Salon Administrator without email links.'}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -220,10 +205,7 @@ export function LoginPage() {
                       <Label htmlFor="password">Password</Label>
                       <button
                         type="button"
-                        onClick={() => {
-                          setMode('forgot');
-                          setResetSent(false);
-                        }}
+                        onClick={() => setMode('forgot')}
                         className="min-h-[32px] px-1 text-xs font-medium text-[#7C5306] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
                       >
                         Forgot Password?
@@ -267,50 +249,29 @@ export function LoginPage() {
                   </Button>
                 </form>
               ) : (
-                <form onSubmit={forgotForm.handleSubmit(onForgot)} className="space-y-4">
-                  {resetSent ? (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800">
-                      If an account exists for that email, a reset link has been sent.
+                <div className="space-y-4">
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950">
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+                    <div className="space-y-1 text-xs sm:text-sm">
+                      <p className="font-semibold">Contact Your Administrator</p>
+                      <p>
+                        SalonFlow ERP updates passwords directly in-app without sending email links.
+                        Ask your Salon Administrator to set a temporary password for you in{' '}
+                        <strong>Staff Directory</strong>. Once signed in, you can change it anytime
+                        under <strong>Account &amp; Security</strong>.
+                      </p>
                     </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="reset-email">Email Address</Label>
-                      <Input
-                        id="reset-email"
-                        type="email"
-                        placeholder="staff@yoursalon.in"
-                        className="h-10"
-                        {...forgotForm.register('email')}
-                      />
-                      {forgotForm.formState.errors.email && (
-                        <p className="text-xs text-rose-600">
-                          {forgotForm.formState.errors.email.message}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex flex-col gap-2">
-                    {!resetSent && (
-                      <Button type="submit" className="w-full h-11 sm:h-10" disabled={submitting}>
-                        {submitting ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          'Send Reset Link'
-                        )}
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="w-full"
-                      onClick={() => setMode('login')}
-                    >
-                      <ArrowLeft className="h-4 w-4" />
-                      Back to Login
-                    </Button>
                   </div>
-                </form>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => setMode('login')}
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    Back to Login
+                  </Button>
+                </div>
               )}
             </CardContent>
           </Card>

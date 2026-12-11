@@ -33,7 +33,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { updateOwnPassword } from '@/services/authService';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
+import { supabase } from '@/lib/supabase';
+import { changeOwnPassword } from '@/services/authService';
 import {
   getMyStaffPortalSummary,
   staffClockIn,
@@ -52,6 +54,57 @@ import {
 } from '@/utils/format';
 
 const MAX_GPS_AGE_MS = 2 * 60 * 1000;
+
+export function evaluateClockInShopHours(
+  openingTime?: string | null,
+  closingTime?: string | null,
+  referenceDate: Date = new Date(),
+): { allowed: boolean; message: string | null } {
+  if (!openingTime || !closingTime) {
+    return { allowed: true, message: null };
+  }
+  const openParts = openingTime.split(':').map(Number);
+  const closeParts = closingTime.split(':').map(Number);
+  if (openParts.length < 2 || closeParts.length < 2) {
+    return { allowed: true, message: null };
+  }
+
+  const openSecs = openParts[0] * 3600 + openParts[1] * 60 + (openParts[2] || 0);
+  const closeSecs = closeParts[0] * 3600 + closeParts[1] * 60 + (closeParts[2] || 0);
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(referenceDate);
+
+  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24;
+  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const s = Number(parts.find((p) => p.type === 'second')?.value ?? '0');
+  const nowSecs = h * 3600 + m * 60 + s;
+
+  const fmtTime = (hh: number, mm: number) => {
+    const period = hh >= 12 ? 'PM' : 'AM';
+    const h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${period}`;
+  };
+
+  if (nowSecs < openSecs) {
+    return {
+      allowed: false,
+      message: `Clock-In opens at ${fmtTime(openParts[0], openParts[1])} IST (before shop opening time).`,
+    };
+  }
+  if (nowSecs >= closeSecs) {
+    return {
+      allowed: false,
+      message: `Clock-In is closed after shop closing time (${fmtTime(closeParts[0], closeParts[1])} IST).`,
+    };
+  }
+  return { allowed: true, message: null };
+}
 
 export function StaffPortalDashboardPage({
   defaultTab = 'overview',
@@ -76,6 +129,7 @@ export function StaffPortalDashboardPage({
 
   // Change own password modal
   const [pwOpen, setPwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwError, setPwError] = useState<string | null>(null);
@@ -181,6 +235,15 @@ export function StaffPortalDashboardPage({
     };
   }, [summary, gps, gpsStatus, gpsError]);
 
+  const shopHoursCheck = useMemo(
+    () =>
+      evaluateClockInShopHours(
+        summary?.branch.opening_time,
+        summary?.branch.closing_time,
+      ),
+    [summary?.branch.opening_time, summary?.branch.closing_time],
+  );
+
   const resolveClockGps = async (): Promise<BrowserGpsReading | null | undefined> => {
     if (!summary) return undefined;
     const isFresh = gps && Date.now() - gps.capturedAt <= MAX_GPS_AGE_MS;
@@ -233,8 +296,14 @@ export function StaffPortalDashboardPage({
   const handleUpdatePassword = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setPwError(null);
+    if (!currentPassword) {
+      const msg = 'Current password is required.';
+      setPwError(msg);
+      toast.error(msg);
+      return;
+    }
     if (newPassword.length < 8) {
-      const msg = 'Password must be at least 8 characters.';
+      const msg = 'New password must be at least 8 characters.';
       setPwError(msg);
       toast.error(msg);
       return;
@@ -245,11 +314,23 @@ export function StaffPortalDashboardPage({
       toast.error(msg);
       return;
     }
+    if (newPassword === currentPassword) {
+      const msg = 'New password must be different from your current password.';
+      setPwError(msg);
+      toast.error(msg);
+      return;
+    }
     setSavingPw(true);
     try {
-      await updateOwnPassword(newPassword);
+      await changeOwnPassword({
+        currentPassword,
+        newPassword,
+        confirmPassword,
+      });
+      await supabase.auth.refreshSession();
       toast.success('Password updated successfully');
       setPwOpen(false);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setPwError(null);
@@ -261,6 +342,8 @@ export function StaffPortalDashboardPage({
       setSavingPw(false);
     }
   };
+
+  useRefreshSignal(loadPortal);
 
   if (loading) {
     return <LoadingState label="Loading your employee dashboard..." />;
@@ -420,13 +503,28 @@ export function StaffPortalDashboardPage({
               </div>
             </div>
 
+            {!hasClockedIn && !shopHoursCheck.allowed && shopHoursCheck.message && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                <Clock className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+                <div>
+                  <p className="font-semibold">Shop Hours Restriction</p>
+                  <p className="mt-0.5">{shopHoursCheck.message}</p>
+                </div>
+              </div>
+            )}
+
             {/* Action Button */}
             {!hasClockedIn ? (
               <Button
                 size="lg"
                 variant="emerald"
                 className="w-full h-12 text-base font-semibold"
-                disabled={actionLoading || !locationCheck.allowed || staff.employment_status !== 'ACTIVE'}
+                disabled={
+                  actionLoading ||
+                  !locationCheck.allowed ||
+                  !shopHoursCheck.allowed ||
+                  staff.employment_status !== 'ACTIVE'
+                }
                 onClick={handleClockIn}
               >
                 {actionLoading ? (
@@ -689,15 +787,35 @@ export function StaffPortalDashboardPage({
         open={pwOpen}
         onOpenChange={(open) => {
           setPwOpen(open);
-          if (!open) setPwError(null);
+          if (!open) {
+            setPwError(null);
+            setCurrentPassword('');
+            setNewPassword('');
+            setConfirmPassword('');
+          }
         }}
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Update Your Password</DialogTitle>
-            <DialogDescription>Choose a strong password (minimum 8 characters).</DialogDescription>
+            <DialogDescription>
+              Verify your current password and choose a strong new password (minimum 8 characters).
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleUpdatePassword} className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="staff-current-pw">Current Password *</Label>
+              <Input
+                id="staff-current-pw"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => {
+                  setCurrentPassword(e.target.value);
+                  setPwError(null);
+                }}
+              />
+            </div>
             <div className="space-y-1">
               <Label htmlFor="staff-new-pw">New Password *</Label>
               <Input

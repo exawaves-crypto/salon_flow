@@ -30,6 +30,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import {
   getCustomerSummaryStats,
   getCustomerTransactions,
@@ -112,6 +113,12 @@ export function CustomersPage() {
   useEffect(() => {
     loadCustomers();
   }, [loadCustomers]);
+
+  const refreshCustomers = useCallback(async () => {
+    await Promise.all([loadStats(), loadCustomers()]);
+  }, [loadStats, loadCustomers]);
+
+  useRefreshSignal(refreshCustomers);
 
   const openCustomerModal = async (cust: Customer) => {
     setSelected(cust);

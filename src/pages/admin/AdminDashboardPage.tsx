@@ -36,6 +36,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { getAdminDashboardSummary } from '@/services/dashboardService';
 import { getAdminStaffDashboardSummary } from '@/services/staffService';
 import type { AdminDashboardSummary, AdminStaffDashboardSummary } from '@/types/database';
@@ -52,6 +53,7 @@ import {
 const PRESET_OPTIONS: Array<{ key: DatePreset; label: string }> = [
   { key: 'today', label: 'Today' },
   { key: 'yesterday', label: 'Yesterday' },
+  { key: 'thisWeek', label: 'This Week' },
   { key: 'last7', label: 'Last 7 Days' },
   { key: 'thisMonth', label: 'This Month' },
   { key: 'lastMonth', label: 'Last Month' },
@@ -111,6 +113,14 @@ export function AdminDashboardPage() {
       loadSummary(startDate, endDate);
     }
   }, [startDate, endDate, loadSummary]);
+
+  const refreshDashboard = useCallback(async () => {
+    if (startDate && endDate && startDate <= endDate) {
+      await loadSummary(startDate, endDate);
+    }
+  }, [startDate, endDate, loadSummary]);
+
+  useRefreshSignal(refreshDashboard);
 
   const handlePresetClick = (next: DatePreset) => {
     setPreset(next);
@@ -196,47 +206,51 @@ export function AdminDashboardPage() {
         />
       ) : (
         <>
-          {/* 10 Mandatory Summary Cards (symmetric 2-col on tablet, 5-col on desktop) */}
+          {/* 10 Mandatory Summary Cards (all date-dependent KPIs follow selected range) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
             <StatCard
-              title="Today's Income"
-              value={formatINR(data.today_income)}
-              subtitle={formatISTDate(data.today_date)}
+              title="Period Income"
+              value={formatINR(data.range_income ?? data.today_income)}
+              subtitle={
+                data.range_start === data.range_end
+                  ? formatISTDate(data.range_start)
+                  : `${formatISTDate(data.range_start)} – ${formatISTDate(data.range_end)}`
+              }
               icon={ArrowUpCircle}
               tone="emerald"
             />
             <StatCard
-              title="Today's Expenses"
-              value={formatINR(data.today_expenses)}
-              subtitle="Operational outflow"
+              title="Period Expenses"
+              value={formatINR(data.range_expenses ?? data.today_expenses)}
+              subtitle={`${data.range_expense_count ?? 0} expense entries`}
               icon={ArrowDownCircle}
               tone="rose"
             />
             <StatCard
-              title="Today's Profit"
-              value={formatINR(data.today_profit)}
-              subtitle="Income − Expenses"
+              title="Period Profit"
+              value={formatINR(data.range_profit ?? data.today_profit)}
+              subtitle="Period Income − Expenses"
               icon={TrendingUp}
-              tone={data.today_profit >= 0 ? 'emerald' : 'rose'}
+              tone={(data.range_profit ?? data.today_profit) >= 0 ? 'emerald' : 'rose'}
             />
             <StatCard
               title="Monthly Income"
               value={formatINR(data.month_income)}
-              subtitle="Current month to date"
+              subtitle={`Month ending ${formatISTDate(data.range_end)}`}
               icon={IndianRupee}
               tone="indigo"
             />
             <StatCard
               title="Monthly Expenses"
               value={formatINR(data.month_expenses)}
-              subtitle="Current month to date"
+              subtitle={`Month ending ${formatISTDate(data.range_end)}`}
               icon={Activity}
               tone="rose"
             />
             <StatCard
               title="Monthly Profit"
               value={formatINR(data.month_profit)}
-              subtitle="Month net profit"
+              subtitle="Selected month net profit"
               icon={TrendingUp}
               tone={data.month_profit >= 0 ? 'emerald' : 'rose'}
             />
@@ -522,29 +536,29 @@ export function AdminDashboardPage() {
                   tone="default"
                 />
                 <StatCard
-                  title="Customers Today"
-                  value={String(staffData.today_customers)}
-                  subtitle={`${staffData.today_services} services completed`}
+                  title="Customers Served"
+                  value={String(staffData.range_customers ?? staffData.today_customers)}
+                  subtitle={`${staffData.range_services ?? staffData.today_services} services in range`}
                   icon={Activity}
                   tone="indigo"
                 />
                 <StatCard
-                  title="Attributed Value Today"
-                  value={formatINR(staffData.today_service_value)}
-                  subtitle="Staff service revenue"
+                  title="Attributed Value"
+                  value={formatINR(staffData.range_service_value ?? staffData.today_service_value)}
+                  subtitle="Selected range revenue"
                   icon={TrendingUp}
                   tone="emerald"
                 />
                 <StatCard
-                  title="Today Salary Payable"
-                  value={formatINR(staffData.today_salary_payable)}
-                  subtitle="Calculated daily pay"
+                  title="Salary Payable"
+                  value={formatINR(staffData.range_salary_payable ?? staffData.today_salary_payable)}
+                  subtitle="Calculated range pay"
                   icon={Wallet}
                   tone="amber"
                 />
                 <StatCard
                   title="Pending Salary Total"
-                  value={formatINR(staffData.pending_salary_total)}
+                  value={formatINR(staffData.range_pending_salary_total ?? staffData.pending_salary_total)}
                   subtitle="Pending & approved unpaid"
                   icon={IndianRupee}
                   tone="rose"

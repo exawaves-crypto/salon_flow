@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { expenseSchema } from '@/schemas';
 import { listCategories } from '@/services/categoryService';
 import { createExpenseTransaction } from '@/services/transactionService';
@@ -43,27 +44,29 @@ export function AddExpensePage() {
   const { setValue, getValues } = form;
   const [categoryError, setCategoryError] = useState<string | null>(null);
 
-  const loadExpenseCategories = useCallback(() => {
+  const loadExpenseCategories = useCallback(async () => {
     setLoadingCats(true);
     setCategoryError(null);
-    listCategories('EXPENSE')
-      .then((cats) => {
-        setCategories(cats);
-        if (cats.length > 0 && !getValues('category_id')) {
-          setValue('category_id', cats[0].id);
-        }
-      })
-      .catch((err) => {
-        const msg = err instanceof Error ? err.message : 'Failed to load expense categories';
-        setCategoryError(msg);
-        toast.error(msg);
-      })
-      .finally(() => setLoadingCats(false));
+    try {
+      const cats = await listCategories('EXPENSE');
+      setCategories(cats);
+      if (cats.length > 0 && !getValues('category_id')) {
+        setValue('category_id', cats[0].id);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load expense categories';
+      setCategoryError(msg);
+      toast.error(msg);
+    } finally {
+      setLoadingCats(false);
+    }
   }, [setValue, getValues]);
 
   useEffect(() => {
-    loadExpenseCategories();
+    void loadExpenseCategories();
   }, [loadExpenseCategories]);
+
+  useRefreshSignal(loadExpenseCategories);
 
   const onSubmit = async (values: FormValues) => {
     if (!profile) return;

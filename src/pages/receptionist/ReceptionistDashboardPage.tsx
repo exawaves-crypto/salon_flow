@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import { getReceptionistDashboardSummary } from '@/services/dashboardService';
 import { getMyStaffPortalSummary } from '@/services/salaryService';
 import type { ReceptionistDashboardSummary, StaffPortalSummary } from '@/types/database';
@@ -60,6 +61,8 @@ export function ReceptionistDashboardPage() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  useRefreshSignal(loadDashboard);
 
   if (loading) {
     return <LoadingState label="Loading your front-desk summary..." />;

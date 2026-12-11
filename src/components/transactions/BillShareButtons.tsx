@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Copy, Download, Loader2, MessageCircle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Copy, Download, Loader2, MessageCircle, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import type { SalonSettings } from '@/types/database';
@@ -9,10 +9,12 @@ import {
   buildWhatsAppShareUrl,
   downloadCustomerBillPdf,
   formatWhatsAppPhone,
+  printCustomerBillThermal,
   type ThermalBillPaperSize,
 } from '@/utils/whatsappBill';
 
 const PAPER_SIZE_STORAGE_KEY = 'salonflow_thermal_bill_size';
+const PAPER_SIZE_CHANGE_EVENT = 'salonflow:bill-paper-size-change';
 
 function getStoredPaperSize(): ThermalBillPaperSize {
   try {
@@ -36,13 +38,28 @@ export function BillShareButtons({
 }) {
   const [paperSize, setPaperSize] = useState<ThermalBillPaperSize>(getStoredPaperSize);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
   const whatsappUrl = buildWhatsAppShareUrl(bill, salon);
   const hasPhone = Boolean(formatWhatsAppPhone(bill.customerPhone));
+
+  useEffect(() => {
+    const syncListener = (e: Event) => {
+      const next = (e as CustomEvent<ThermalBillPaperSize>).detail;
+      if (next === '58mm' || next === '80mm') {
+        setPaperSize(next);
+      }
+    };
+    window.addEventListener(PAPER_SIZE_CHANGE_EVENT, syncListener);
+    return () => window.removeEventListener(PAPER_SIZE_CHANGE_EVENT, syncListener);
+  }, []);
 
   const handlePaperSizeChange = (nextSize: ThermalBillPaperSize) => {
     setPaperSize(nextSize);
     try {
       window.localStorage.setItem(PAPER_SIZE_STORAGE_KEY, nextSize);
+      window.dispatchEvent(
+        new CustomEvent<ThermalBillPaperSize>(PAPER_SIZE_CHANGE_EVENT, { detail: nextSize }),
+      );
     } catch {
       // Ignore storage failures
     }
@@ -67,6 +84,18 @@ export function BillShareButtons({
       toast.error(err instanceof Error ? err.message : 'Unable to generate PDF receipt');
     } finally {
       setGeneratingPdf(false);
+    }
+  };
+
+  const handlePrintThermal = async () => {
+    if (printingReceipt) return;
+    setPrintingReceipt(true);
+    try {
+      await printCustomerBillThermal(bill, salon, paperSize);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to print thermal receipt');
+    } finally {
+      setPrintingReceipt(false);
     }
   };
 
@@ -126,6 +155,23 @@ export function BillShareButtons({
             </button>
           ))}
         </div>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={printingReceipt}
+          className={fullWidthOnMobile ? 'flex-1 min-w-0 sm:flex-none bg-white' : undefined}
+          onClick={handlePrintThermal}
+          title={`Print directly at ${paperSize} thermal roll width`}
+        >
+          {printingReceipt ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Printer className="h-3.5 w-3.5" />
+          )}
+          Print ({paperSize})
+        </Button>
 
         <Button
           type="button"

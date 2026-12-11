@@ -18,6 +18,7 @@ import {
   Phone,
   Plus,
   Settings as SettingsIcon,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -35,16 +36,18 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { COMPANY_INFO } from '@/config/company';
 import { useAuth } from '@/hooks/useAuth';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
+import { supabase } from '@/lib/supabase';
 import {
   adminAccountSchema,
   attendanceSettingsSchema,
-  changePasswordSchema,
+  changeOwnPasswordSchema,
   salonSettingsSchema,
 } from '@/schemas';
 import {
-  requestPasswordReset,
-  updateOwnAdminAccount,
-  updateOwnPassword,
+  changeOwnEmail,
+  changeOwnPassword,
+  updateOwnPhone,
 } from '@/services/authService';
 import {
   createCategory,
@@ -61,8 +64,10 @@ import type { Category, SalonSettings, TransactionType } from '@/types/database'
 import { requestBrowserLocation } from '@/utils/format';
 
 type SalonFormValues = z.infer<typeof salonSettingsSchema>;
-type PasswordFormValues = z.infer<typeof changePasswordSchema>;
-type AdminAccountFormValues = z.infer<typeof adminAccountSchema>;
+type PasswordFormValues = z.infer<typeof changeOwnPasswordSchema>;
+type AdminAccountFormValues = z.infer<typeof adminAccountSchema> & {
+  current_password?: string;
+};
 type AttendanceFormValues = z.infer<typeof attendanceSettingsSchema>;
 
 export function SettingsPage() {
@@ -73,7 +78,6 @@ export function SettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingAccount, setSavingAccount] = useState(false);
-  const [sendingResetLink, setSendingResetLink] = useState(false);
   const [savingAttendance, setSavingAttendance] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
@@ -84,8 +88,10 @@ export function SettingsPage() {
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingCatName, setEditingCatName] = useState('');
   const [renamingCat, setRenamingCat] = useState(false);
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [accountCurrentPw, setAccountCurrentPw] = useState('');
   const [mapsLinkInput, setMapsLinkInput] = useState('');
 
   const salonForm = useForm<SalonFormValues>({
@@ -103,8 +109,8 @@ export function SettingsPage() {
   const { reset: resetAccountForm } = accountForm;
 
   const pwForm = useForm<PasswordFormValues>({
-    resolver: zodResolver(changePasswordSchema),
-    defaultValues: { new_password: '', confirm_password: '' },
+    resolver: zodResolver(changeOwnPasswordSchema),
+    defaultValues: { current_password: '', new_password: '', confirm_password: '' },
   });
 
   const attendanceForm = useForm<AttendanceFormValues>({
@@ -116,6 +122,8 @@ export function SettingsPage() {
       geofence_enabled: true,
       full_day_min_hours: 8,
       half_day_min_hours: 4,
+      clockout_grace_minutes: 30,
+      auto_deactivate_missed_clockout: true,
     },
   });
   const { reset: resetAttendanceForm } = attendanceForm;
@@ -144,6 +152,8 @@ export function SettingsPage() {
         geofence_enabled: s.geofence_enabled ?? true,
         full_day_min_hours: Number(s.full_day_min_hours ?? 8),
         half_day_min_hours: Number(s.half_day_min_hours ?? 4),
+        clockout_grace_minutes: Number(s.clockout_grace_minutes ?? 30),
+        auto_deactivate_missed_clockout: s.auto_deactivate_missed_clockout ?? true,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load settings';
@@ -157,6 +167,8 @@ export function SettingsPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useRefreshSignal(loadAll);
 
   useEffect(() => {
     if (profile && !accountForm.formState.isDirty) {
@@ -188,41 +200,36 @@ export function SettingsPage() {
 
   const onSaveAccount = async (values: AdminAccountFormValues) => {
     if (!profile) return;
+    const nextEmail = values.email.trim().toLowerCase();
+    const prevEmail = profile.email.trim().toLowerCase();
+    const emailChanged = nextEmail !== prevEmail;
+
+    if (emailChanged && !accountCurrentPw) {
+      toast.error('Please enter your current password to verify the Login Mail ID change.');
+      return;
+    }
+
     setSavingAccount(true);
     try {
-      const res = await updateOwnAdminAccount(profile.id, {
-        currentEmail: profile.email,
-        email: values.email,
-        phone: values.phone || null,
-      });
-      await refreshProfile();
-      if (res.emailPendingConfirmation) {
-        toast.info(
-          `Contact updated. Confirmation link sent to ${values.email.trim().toLowerCase()} — verify it to complete Mail ID change.`,
-        );
-      } else if (res.emailUpdatedImmediately) {
-        toast.success('Admin Mail ID & contact number updated');
-      } else {
-        toast.success('Admin contact number updated');
+      if (emailChanged) {
+        await changeOwnEmail({
+          currentPassword: accountCurrentPw,
+          newEmail: nextEmail,
+        });
+        await supabase.auth.refreshSession();
       }
+      await updateOwnPhone(profile.id, values.phone || null);
+      await refreshProfile();
+      setAccountCurrentPw('');
+      toast.success(
+        emailChanged
+          ? `Admin Login Mail ID updated directly to ${nextEmail} (no confirmation email sent).`
+          : 'Admin contact number updated',
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update account details');
     } finally {
       setSavingAccount(false);
-    }
-  };
-
-  const handleSendPasswordResetLink = async () => {
-    const email = profile?.email;
-    if (!email) return;
-    setSendingResetLink(true);
-    try {
-      await requestPasswordReset(email);
-      toast.success(`Password reset link sent to ${email}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to send password reset email');
-    } finally {
-      setSendingResetLink(false);
     }
   };
 
@@ -353,7 +360,13 @@ export function SettingsPage() {
   const onSavePassword = async (values: PasswordFormValues) => {
     setSavingPassword(true);
     try {
-      await updateOwnPassword(values.new_password);
+      await changeOwnPassword({
+        currentPassword: values.current_password,
+        newPassword: values.new_password,
+        confirmPassword: values.confirm_password,
+      });
+      await supabase.auth.refreshSession();
+      await refreshProfile();
       pwForm.reset();
       toast.success('Admin password updated successfully');
     } catch (err) {
@@ -585,6 +598,20 @@ export function SettingsPage() {
                     )}
                   </div>
 
+                  <div className="space-y-1.5">
+                    <Label htmlFor="admin_account_pw">
+                      Current Password <span className="text-xs font-normal text-slate-500">(Required only when changing Mail ID)</span>
+                    </Label>
+                    <Input
+                      id="admin_account_pw"
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="Verify current password to update email"
+                      value={accountCurrentPw}
+                      onChange={(e) => setAccountCurrentPw(e.target.value)}
+                    />
+                  </div>
+
                   <Button type="submit" variant="outline" disabled={savingAccount}>
                     {savingAccount ? (
                       <>
@@ -599,16 +626,43 @@ export function SettingsPage() {
                 <div className="border-t border-[#EFE8D5] pt-5">
                   <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-2 mb-3">
                     <KeyRound className="h-4 w-4 text-primary" />
-                    Change or Reset Password
+                    Change Password
                   </h4>
                   <form onSubmit={pwForm.handleSubmit(onSavePassword)} className="space-y-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="current_pw">Current Password *</Label>
+                      <div className="relative">
+                        <Input
+                          id="current_pw"
+                          type={showCurrentPw ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          className="pr-11"
+                          {...pwForm.register('current_password')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowCurrentPw((prev) => !prev)}
+                          aria-label={showCurrentPw ? 'Hide current password' : 'Show current password'}
+                          className="absolute right-1 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          {showCurrentPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                      {pwForm.formState.errors.current_password && (
+                        <p className="text-xs text-rose-600">
+                          {pwForm.formState.errors.current_password.message}
+                        </p>
+                      )}
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
-                        <Label htmlFor="new_pw">New Password</Label>
+                        <Label htmlFor="new_pw">New Password *</Label>
                         <div className="relative">
                           <Input
                             id="new_pw"
                             type={showNewPw ? 'text' : 'password'}
+                            autoComplete="new-password"
                             className="pr-11"
                             {...pwForm.register('new_password')}
                           />
@@ -628,11 +682,12 @@ export function SettingsPage() {
                         )}
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="confirm_pw">Confirm Password</Label>
+                        <Label htmlFor="confirm_pw">Confirm Password *</Label>
                         <div className="relative">
                           <Input
                             id="confirm_pw"
                             type={showConfirmPw ? 'text' : 'password'}
+                            autoComplete="new-password"
                             className="pr-11"
                             {...pwForm.register('confirm_password')}
                           />
@@ -652,31 +707,15 @@ export function SettingsPage() {
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button type="submit" disabled={savingPassword}>
-                        {savingPassword ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" /> Updating...
-                          </>
-                        ) : (
-                          'Update Password'
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={sendingResetLink || !profile?.email}
-                        onClick={handleSendPasswordResetLink}
-                      >
-                        {sendingResetLink ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" /> Sending...
-                          </>
-                        ) : (
-                          'Send Reset Email Link'
-                        )}
-                      </Button>
-                    </div>
+                    <Button type="submit" disabled={savingPassword}>
+                      {savingPassword ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" /> Updating...
+                        </>
+                      ) : (
+                        'Update Password'
+                      )}
+                    </Button>
                   </form>
                 </div>
               </CardContent>
@@ -922,6 +961,57 @@ export function SettingsPage() {
                       <strong>&lt; {attendanceForm.watch('half_day_min_hours') || 4} hrs</strong>{' '}
                       or no Clock-In &rarr; <strong>Absent</strong> (₹0 fixed daily pay)
                     </p>
+                  </div>
+                </div>
+
+                {/* Missed Clock-Out Auto-Deactivation Policy */}
+                <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2">
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <div>
+                        <h4 className="text-sm font-semibold text-slate-900">
+                          Missed Clock-Out Auto-Deactivation Policy
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          Automatically deactivates Receptionist &amp; Staff accounts if they Clock In and fail to Clock Out past shop closing time ({settings.closing_time.slice(0, 5)}). Signing out normally does not trigger deactivation.
+                        </p>
+                      </div>
+                    </div>
+                    <Controller
+                      control={attendanceForm.control}
+                      name="auto_deactivate_missed_clockout"
+                      render={({ field }) => (
+                        <Switch
+                          checked={field.value ?? true}
+                          onCheckedChange={field.onChange}
+                          aria-label="Auto-deactivate accounts on missed clock-out"
+                        />
+                      )}
+                    />
+                  </div>
+
+                  <div className="space-y-1 max-w-xs">
+                    <Label htmlFor="clockout_grace_minutes">
+                      Grace Period After Closing Time (Minutes) *
+                    </Label>
+                    <Input
+                      id="clockout_grace_minutes"
+                      type="number"
+                      min="0"
+                      max="240"
+                      step="5"
+                      disabled={attendanceForm.watch('auto_deactivate_missed_clockout') === false}
+                      {...attendanceForm.register('clockout_grace_minutes')}
+                    />
+                    <p className="text-[11px] text-slate-500">
+                      Default: 30 minutes after shop closing time. Deactivated accounts require manual Admin reactivation in Staff Directory.
+                    </p>
+                    {attendanceForm.formState.errors.clockout_grace_minutes && (
+                      <p className="text-xs text-rose-600">
+                        {attendanceForm.formState.errors.clockout_grace_minutes.message}
+                      </p>
+                    )}
                   </div>
                 </div>
 

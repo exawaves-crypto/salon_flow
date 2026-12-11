@@ -4,6 +4,7 @@ import { BootSplashGate } from '@/components/common/BootSplashScreen';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { AuthProvider } from '@/hooks/useAuth';
 import { AboutPage } from '@/pages/AboutPage';
+import { AccountSettingsPage } from '@/pages/AccountSettingsPage';
 import { AddExpensePage } from '@/pages/AddExpensePage';
 import { AddIncomePage } from '@/pages/AddIncomePage';
 import { LoginPage } from '@/pages/LoginPage';
@@ -18,6 +19,7 @@ import { DailyStaffSalaryPage } from '@/pages/admin/DailyStaffSalaryPage';
 import { DiscountCouponsPage } from '@/pages/admin/DiscountCouponsPage';
 import { FinancialReportsPage } from '@/pages/admin/FinancialReportsPage';
 import { SettingsPage } from '@/pages/admin/SettingsPage';
+import { StaffAttendancePage } from '@/pages/admin/StaffAttendancePage';
 import { StaffManagementPage } from '@/pages/admin/StaffManagementPage';
 import { StaffPerformancePage } from '@/pages/admin/StaffPerformancePage';
 import { StaffProfilePage } from '@/pages/admin/StaffProfilePage';
@@ -58,6 +60,7 @@ export default function App() {
                   <Route path="/admin/cash-closings" element={<AdminCashClosingsPage />} />
                   <Route path="/admin/reports" element={<FinancialReportsPage />} />
                   <Route path="/admin/staff" element={<StaffManagementPage />} />
+                  <Route path="/admin/staff-attendance" element={<StaffAttendancePage />} />
                   <Route path="/admin/staff/:staffId" element={<StaffProfilePage />} />
                   <Route path="/admin/staff-performance" element={<StaffPerformancePage />} />
                   <Route path="/admin/staff-salary" element={<DailyStaffSalaryPage />} />
@@ -75,12 +78,14 @@ export default function App() {
                   <Route path="/receptionist/attendance" element={<StaffPortalDashboardPage />} />
                   <Route path="/receptionist/requests" element={<MyRequestsPage />} />
                   <Route path="/receptionist/cash-closing" element={<CashClosingPage />} />
+                  <Route path="/receptionist/account" element={<AccountSettingsPage />} />
                 </Route>
 
                 {/* Employee-Only Portal Route */}
                 <Route element={<ProtectedRoute allowedRoles={['STAFF']} />}>
                   <Route path="/staff/dashboard" element={<StaffPortalDashboardPage />} />
                   <Route path="/staff/history" element={<StaffPortalDashboardPage defaultTab="history" />} />
+                  <Route path="/staff/account" element={<AccountSettingsPage />} />
                 </Route>
               </Route>
             </Route>

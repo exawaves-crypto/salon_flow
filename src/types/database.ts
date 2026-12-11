@@ -15,6 +15,8 @@ export type StaffAssignmentRole = 'PRIMARY' | 'ASSISTING';
 export type AttendanceStatus = 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'LEAVE';
 export type DailySalaryStatus = 'PENDING' | 'APPROVED' | 'PAID';
 
+export type AccountStatus = 'ACTIVE' | 'DEACTIVATED' | 'REQUIRES_ADMIN_REACTIVATION';
+
 export interface Profile {
   id: string;
   full_name: string;
@@ -22,6 +24,12 @@ export interface Profile {
   phone: string | null;
   role: UserRole;
   is_active: boolean;
+  account_status?: AccountStatus;
+  requires_admin_reactivation?: boolean;
+  must_change_password?: boolean;
+  abandoned_at?: string | null;
+  deactivated_at?: string | null;
+  deactivated_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -158,6 +166,14 @@ export interface AuditLog {
   metadata: Record<string, unknown> | null;
   created_at: string;
   actor?: { id: string; full_name: string; email: string } | null;
+  audit_context?: {
+    transaction_number?: string | null;
+    customer_name?: string | null;
+    customer_phone?: string | null;
+    service_name?: string | null;
+    category_id?: string | null;
+    staff_names?: string[];
+  } | null;
 }
 
 export interface SalonSettings {
@@ -176,6 +192,10 @@ export interface SalonSettings {
   geofence_enabled?: boolean;
   full_day_min_hours?: number;
   half_day_min_hours?: number;
+  inactivity_timeout_minutes?: number;
+  auto_deactivate_abandoned_sessions?: boolean;
+  clockout_grace_minutes?: number;
+  auto_deactivate_missed_clockout?: boolean;
   updated_at: string;
   updated_by: string | null;
 }
@@ -220,6 +240,11 @@ export interface AdminDashboardSummary {
   month_income: number;
   month_expenses: number;
   month_profit: number;
+  range_income?: number;
+  range_expenses?: number;
+  range_profit?: number;
+  range_income_count?: number;
+  range_expense_count?: number;
   total_transactions: number;
   pending_requests: number;
   cash_difference: number;
@@ -370,6 +395,12 @@ export interface StaffProfile {
     email: string;
     is_active: boolean;
     role?: UserRole;
+    account_status?: AccountStatus;
+    requires_admin_reactivation?: boolean;
+    must_change_password?: boolean;
+    abandoned_at?: string | null;
+    deactivated_at?: string | null;
+    deactivated_reason?: string | null;
   } | null;
 }
 
@@ -395,6 +426,8 @@ export interface StaffDailyAttendance {
   staff_id: string;
   work_date: string;
   status: AttendanceStatus;
+  session_status?: 'CLOCKED_IN' | 'CLOCKED_OUT' | 'ABANDONED' | null;
+  logout_at?: string | null;
   clock_in_at: string | null;
   clock_out_at: string | null;
   clock_in_lat: number | null;
@@ -428,6 +461,8 @@ export interface StaffPortalSummary {
     geofence_enabled: boolean;
     full_day_min_hours: number;
     half_day_min_hours: number;
+    opening_time?: string;
+    closing_time?: string;
   };
   today_attendance: {
     id: string;
@@ -477,6 +512,9 @@ export interface StaffDailySalary {
   adjustment_amount: number;
   adjustment_reason: string | null;
   final_payable_amount: number;
+  previous_approved_amount?: number | null;
+  recalculation_reason?: string | null;
+  last_recalculated_at?: string | null;
   status: DailySalaryStatus;
   needs_review: boolean;
   approved_by: string | null;
@@ -633,6 +671,11 @@ export interface AdminStaffDashboardSummary {
   today_service_value: number;
   today_salary_payable: number;
   pending_salary_total: number;
+  range_customers?: number;
+  range_services?: number;
+  range_service_value?: number;
+  range_salary_payable?: number;
+  range_pending_salary_total?: number;
   top_staff: Array<{
     staff_id: string;
     employee_code: string;

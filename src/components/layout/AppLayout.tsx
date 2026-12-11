@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
   Banknote,
@@ -11,10 +12,12 @@ import {
   Clock,
   ContactRound,
   Info,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   ReceiptText,
+  RefreshCw,
   Settings,
   ShieldCheck,
   TicketPercent,
@@ -29,6 +32,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { COMPANY_INFO } from '@/config/company';
 import { useAuth } from '@/hooks/useAuth';
+import { dispatchGlobalRefresh } from '@/hooks/useRefreshSignal';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import { APPROVALS_UPDATED_EVENT, getPendingApprovalCount } from '@/services/approvalService';
@@ -50,6 +54,7 @@ const ADMIN_NAV: NavItem[] = [
   { label: 'Customers', to: '/admin/customers', icon: ContactRound, section: 'Customers & Promos' },
   { label: 'Discount Coupons', to: '/admin/coupons', icon: TicketPercent, section: 'Customers & Promos' },
   { label: 'Staff Directory', to: '/admin/staff', icon: UserCheck, section: 'Team & Payroll' },
+  { label: 'Staff Attendance', to: '/admin/staff-attendance', icon: Clock, section: 'Team & Payroll' },
   { label: 'Staff Performance', to: '/admin/staff-performance', icon: TrendingUp, section: 'Team & Payroll' },
   { label: 'Daily Staff Salary', to: '/admin/staff-salary', icon: Banknote, section: 'Team & Payroll' },
   { label: 'Financial Reports', to: '/admin/reports', icon: BarChart3, section: 'Reports & Governance' },
@@ -66,6 +71,7 @@ const RECEPTIONIST_NAV: NavItem[] = [
   { label: 'My Transactions', to: '/transactions', icon: ReceiptText },
   { label: 'My Requests', to: '/receptionist/requests', icon: ClipboardList },
   { label: 'Daily Cash Closing', to: '/receptionist/cash-closing', icon: Wallet },
+  { label: 'Account & Security', to: '/receptionist/account', icon: KeyRound },
 ];
 
 const INFO_NAV: NavItem[] = [
@@ -75,12 +81,16 @@ const INFO_NAV: NavItem[] = [
 const STAFF_PORTAL_NAV: NavItem[] = [
   { label: 'My Portal', to: '/staff/dashboard', icon: LayoutDashboard },
   { label: 'Salary & History', to: '/staff/history', icon: Banknote },
+  { label: 'Account & Security', to: '/staff/account', icon: KeyRound },
 ];
 
 export function AppLayout() {
   const { profile, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
   const location = useLocation();
   const isAdmin = profile?.role === 'ADMIN';
   const isStaff = profile?.role === 'STAFF';
@@ -103,7 +113,7 @@ export function AppLayout() {
         : 'Receptionist';
 
   useEffect(() => {
-    document.title = `${pageTitle} · ${COMPANY_INFO.appName}`;
+    document.title = 'SalonFlow ERP';
   }, [pageTitle]);
 
   useEffect(() => {
@@ -168,13 +178,38 @@ export function AppLayout() {
   }, [isAdmin, refreshPendingApprovals]);
 
   const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
     try {
       await logout();
       toast.success('Signed out safely');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to sign out');
+    } finally {
+      setLoggingOut(false);
     }
   };
+
+  const handleGlobalRefresh = async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setIsRefreshing(true);
+    try {
+      await Promise.allSettled([
+        dispatchGlobalRefresh(),
+        refreshPendingApprovals(),
+      ]);
+    } finally {
+      refreshingRef.current = false;
+      setIsRefreshing(false);
+    }
+  };
+
+  const accountSettingsRoute = isAdmin
+    ? '/admin/settings'
+    : isStaff
+      ? '/staff/account'
+      : '/receptionist/account';
 
   const SidebarContent = () => (
     <div className="flex h-full flex-col bg-white border-r border-[#E8DFC8]">
@@ -273,11 +308,12 @@ export function AppLayout() {
         </div>
         <Button
           variant="outline"
+          disabled={loggingOut}
           className="w-full justify-start text-slate-600 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50"
           onClick={handleLogout}
         >
           <LogOut className="h-4 w-4" />
-          Sign Out
+          {loggingOut ? 'Signing Out...' : 'Sign Out'}
         </Button>
         <p className="mt-3 text-center text-[11px] font-medium text-slate-600">
           <Link to="/about" onClick={() => setMobileOpen(false)} className="hover:text-slate-900">
@@ -371,10 +407,36 @@ export function AppLayout() {
             <Badge variant={profile?.role === 'ADMIN' ? 'default' : 'secondary'} className="hidden md:inline-flex">
               {roleLabel}
             </Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={handleGlobalRefresh}
+              disabled={isRefreshing}
+              aria-label="Refresh current page data"
+              title="Refresh current page data"
+              className="h-9 w-9 shrink-0 border-[#E8DFC8] bg-[#FCF9F0] text-slate-700 hover:bg-[#FAF0CA] hover:text-[#8E6109]"
+            >
+              <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
+            </Button>
           </div>
         </header>
 
         <main id="main-content" className="flex-1 p-3.5 sm:p-5 lg:p-7 2xl:p-8 max-w-[1600px] w-full mx-auto">
+          {profile?.must_change_password && location.pathname !== accountSettingsRoute && (
+            <div className="mb-4 flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Your password was reset by an administrator. Please update your password now in{' '}
+                  <strong>Account &amp; Security</strong>.
+                </span>
+              </div>
+              <Button asChild size="sm" variant="outline" className="shrink-0 border-amber-400 bg-white hover:bg-amber-100">
+                <Link to={accountSettingsRoute}>Change Password</Link>
+              </Button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

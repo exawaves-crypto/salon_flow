@@ -10,11 +10,13 @@ import {
   MapPin,
   Wallet,
 } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { EmptyState, ErrorState } from '@/components/common/EmptyState';
 import { LoadingState } from '@/components/common/LoadingState';
 import { StatCard } from '@/components/common/StatCard';
+import { useRefreshSignal } from '@/hooks/useRefreshSignal';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,6 +51,7 @@ import {
   listAttendanceForDate,
   listDailySalaries,
   payDailySalaries,
+  recalculateDailySalaryRow,
   recordPaidSalaryCorrection,
 } from '@/services/salaryService';
 import { listStaffProfiles, SALARY_METHOD_LABELS } from '@/services/staffService';
@@ -81,6 +84,12 @@ export function DailyStaffSalaryPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [calculating, setCalculating] = useState(false);
   const [confirmRecalculateOpen, setConfirmRecalculateOpen] = useState(false);
+  const [recalculateApproved, setRecalculateApproved] = useState(false);
+
+  // Per-row Recalculate & Review Dialog (for Approved unpaid or needs_review rows)
+  const [rowRecalcTarget, setRowRecalcTarget] = useState<StaffDailySalary | null>(null);
+  const [rowRecalcReason, setRowRecalcReason] = useState('');
+  const [recalculatingRow, setRecalculatingRow] = useState(false);
 
   // Selection for Bulk Approve / Bulk Pay
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -156,6 +165,8 @@ export function DailyStaffSalaryPage() {
     loadDailyData();
   }, [loadDailyData]);
 
+  useRefreshSignal(loadData);
+
   const activeEmployees = useMemo(
     () => staffList.filter((s) => s.employment_status === 'ACTIVE'),
     [staffList],
@@ -184,11 +195,11 @@ export function DailyStaffSalaryPage() {
     return { pending, approved, paid, totalPayable };
   }, [dailyRows]);
 
-  const executeCalculate = async () => {
+  const executeCalculate = async (includeApproved = recalculateApproved) => {
     setCalculating(true);
     setConfirmRecalculateOpen(false);
     try {
-      await calculateDailySalaries(workDate);
+      await calculateDailySalaries(workDate, undefined, includeApproved);
       toast.success(`Calculated daily salaries for ${formatISTDate(workDate)}`);
       await loadData();
     } catch (err) {
@@ -198,13 +209,34 @@ export function DailyStaffSalaryPage() {
     }
   };
 
+  const handleConfirmRowRecalculate = async () => {
+    if (!rowRecalcTarget) return;
+    setRecalculatingRow(true);
+    try {
+      await recalculateDailySalaryRow(
+        rowRecalcTarget.id,
+        rowRecalcReason.trim() || 'Reviewed and recalculated due to underlying data change',
+      );
+      toast.success('Salary recalculated and moved to Pending for Admin re-approval.');
+      setRowRecalcTarget(null);
+      setRowRecalcReason('');
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to recalculate salary record');
+    } finally {
+      setRecalculatingRow(false);
+    }
+  };
+
   const handleCalculate = () => {
     const hasUnpaidCalculated = dailyRows.some((r) => r.status !== 'PAID');
     if (hasUnpaidCalculated) {
+      const hasApprovedOrFlagged = dailyRows.some((r) => r.status === 'APPROVED' || r.needs_review);
+      setRecalculateApproved(hasApprovedOrFlagged);
       setConfirmRecalculateOpen(true);
       return;
     }
-    executeCalculate();
+    void executeCalculate(false);
   };
 
   const selectableIds = useMemo(
@@ -233,12 +265,12 @@ export function DailyStaffSalaryPage() {
   );
 
   const selectedPendingIds = useMemo(
-    () => selectedRows.filter((r) => r.status === 'PENDING').map((r) => r.id),
+    () => selectedRows.filter((r) => r.status === 'PENDING' && !r.needs_review).map((r) => r.id),
     [selectedRows],
   );
 
   const selectedApprovedRows = useMemo(
-    () => selectedRows.filter((r) => r.status === 'APPROVED'),
+    () => selectedRows.filter((r) => r.status === 'APPROVED' && !r.needs_review),
     [selectedRows],
   );
 
@@ -679,7 +711,7 @@ export function DailyStaffSalaryPage() {
                                 {row.needs_review && (
                                   <Badge variant="destructive" className="ml-1.5 text-[10px]">
                                     <AlertTriangle className="h-3 w-3 mr-1" />
-                                    Tx Changed
+                                    Recalculation Required
                                   </Badge>
                                 )}
                               </TableCell>
@@ -717,6 +749,12 @@ export function DailyStaffSalaryPage() {
                                     {formatINR(row.paid_correction_total)}
                                   </span>
                                 )}
+                                {row.previous_approved_amount !== null &&
+                                  row.previous_approved_amount !== undefined && (
+                                    <span className="block text-[10px] font-medium text-slate-500">
+                                      Prev Approved: {formatINR(row.previous_approved_amount)}
+                                    </span>
+                                  )}
                               </TableCell>
                               <TableCell>
                                 <Badge
@@ -733,7 +771,24 @@ export function DailyStaffSalaryPage() {
                               </TableCell>
                               <TableCell className="text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
-                                  {row.status !== 'PAID' && (
+                                  {row.status !== 'PAID' && (row.needs_review || row.status === 'APPROVED') && (
+                                    <Button
+                                      size="sm"
+                                      variant={row.needs_review ? 'destructive' : 'outline'}
+                                      onClick={() => {
+                                        setRowRecalcTarget(row);
+                                        setRowRecalcReason(
+                                          row.recalculation_reason ||
+                                            'Recalculated due to updated service or attendance data',
+                                        );
+                                      }}
+                                      title="Recalculate from latest transactions & attendance and return to Pending"
+                                    >
+                                      <RefreshCw className="h-3.5 w-3.5" />
+                                      {row.needs_review ? 'Recalculate' : 'Recalc'}
+                                    </Button>
+                                  )}
+                                  {row.status !== 'PAID' && !row.needs_review && (
                                     <Button
                                       size="sm"
                                       variant="ghost"
@@ -748,7 +803,7 @@ export function DailyStaffSalaryPage() {
                                       Adjust
                                     </Button>
                                   )}
-                                  {row.status === 'PENDING' && (
+                                  {row.status === 'PENDING' && !row.needs_review && (
                                     <Button
                                       size="sm"
                                       variant="outline"
@@ -757,7 +812,7 @@ export function DailyStaffSalaryPage() {
                                       Approve
                                     </Button>
                                   )}
-                                  {row.status === 'APPROVED' && (
+                                  {row.status === 'APPROVED' && !row.needs_review && (
                                     <Button
                                       size="sm"
                                       variant="emerald"
@@ -823,18 +878,34 @@ export function DailyStaffSalaryPage() {
                               </p>
                             </div>
                           </div>
-                          <Badge
-                            variant={
-                              row.status === 'PAID'
-                                ? 'success'
-                                : row.status === 'APPROVED'
-                                  ? 'default'
-                                  : 'warning'
-                            }
-                          >
-                            {row.status}
-                          </Badge>
+                          <div className="flex flex-col items-end gap-1">
+                            <Badge
+                              variant={
+                                row.status === 'PAID'
+                                  ? 'success'
+                                  : row.status === 'APPROVED'
+                                    ? 'default'
+                                    : 'warning'
+                              }
+                            >
+                              {row.status}
+                            </Badge>
+                            {row.needs_review && (
+                              <Badge variant="destructive" className="text-[10px]">
+                                <AlertTriangle className="h-3 w-3 mr-1" />
+                                Recalculation Required
+                              </Badge>
+                            )}
+                          </div>
                         </div>
+
+                        {row.previous_approved_amount !== null &&
+                          row.previous_approved_amount !== undefined && (
+                            <p className="text-[11px] text-slate-600">
+                              Previous Approved: <span className="font-semibold">{formatINR(row.previous_approved_amount)}</span>
+                              {row.recalculation_reason ? ` · ${row.recalculation_reason}` : ''}
+                            </p>
+                          )}
 
                         <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
                           <div>
@@ -862,7 +933,23 @@ export function DailyStaffSalaryPage() {
                         </div>
 
                         <div className="flex flex-wrap gap-2">
-                          {row.status !== 'PAID' && (
+                          {row.status !== 'PAID' && (row.needs_review || row.status === 'APPROVED') && (
+                            <Button
+                              size="sm"
+                              variant={row.needs_review ? 'destructive' : 'outline'}
+                              onClick={() => {
+                                setRowRecalcTarget(row);
+                                setRowRecalcReason(
+                                  row.recalculation_reason ||
+                                    'Recalculated due to updated service or attendance data',
+                                );
+                              }}
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              {row.needs_review ? 'Recalculate' : 'Recalc'}
+                            </Button>
+                          )}
+                          {row.status !== 'PAID' && !row.needs_review && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -876,12 +963,12 @@ export function DailyStaffSalaryPage() {
                               Adjust
                             </Button>
                           )}
-                          {row.status === 'PENDING' && (
+                          {row.status === 'PENDING' && !row.needs_review && (
                             <Button size="sm" variant="outline" onClick={() => handleApprove([row.id])}>
                               Approve
                             </Button>
                           )}
-                          {row.status === 'APPROVED' && (
+                          {row.status === 'APPROVED' && !row.needs_review && (
                             <Button
                               size="sm"
                               variant="emerald"
@@ -1259,28 +1346,6 @@ export function DailyStaffSalaryPage() {
             </div>
           </div>
 
-          <AlertDialog open={confirmRecalculateOpen} onOpenChange={setConfirmRecalculateOpen}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Recalculate Salaries for {formatISTDate(workDate)}?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Pending or Approved rows will be recomputed from latest attendance and attributed transactions while preserving Paid records and manual adjustments where applicable.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={calculating}>Cancel</AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={calculating}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    executeCalculate();
-                  }}
-                >
-                  {calculating ? 'Calculating...' : 'Recalculate Now'}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCorrectionTarget(null)}>
               Cancel
@@ -1288,6 +1353,73 @@ export function DailyStaffSalaryPage() {
             <Button onClick={handleSaveCorrection} disabled={savingCorr}>
               {savingCorr && <Loader2 className="h-4 w-4 animate-spin" />}
               Record Correction
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk / Daily Recalculate Confirmation AlertDialog (moved outside Correction Dialog) */}
+      <AlertDialog open={confirmRecalculateOpen} onOpenChange={setConfirmRecalculateOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Recalculate Salaries for {formatISTDate(workDate)}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Pending salaries are always recomputed from latest attendance and attributed transactions. Paid salaries are strictly locked and never changed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={recalculateApproved}
+              onChange={(e) => setRecalculateApproved(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary"
+            />
+            <span>
+              <strong>Also recalculate Approved (unpaid) rows</strong> whose underlying transactions or attendance changed. Previous approved amounts are preserved for audit, and affected rows return to <strong>Pending</strong> for explicit Admin re-approval.
+            </span>
+          </label>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={calculating}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={calculating}
+              onClick={(e) => {
+                e.preventDefault();
+                void executeCalculate(recalculateApproved);
+              }}
+            >
+              {calculating ? 'Calculating...' : 'Recalculate Now'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Single-Row Controlled Recalculation Dialog */}
+      <Dialog open={Boolean(rowRecalcTarget)} onOpenChange={(o) => !o && !recalculatingRow && setRowRecalcTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Recalculate &amp; Review Salary</DialogTitle>
+            <DialogDescription>
+              {rowRecalcTarget?.staff?.full_name} ({rowRecalcTarget ? formatISTDate(rowRecalcTarget.work_date) : ''}) — Current Amount:{' '}
+              {formatINR(rowRecalcTarget?.final_payable_amount ?? 0)}. Recalculating updates the figures from latest transactions/attendance and sets status to <strong>Pending</strong> so you can review and approve.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="row-recalc-reason">Adjustment / Recalculation Reason</Label>
+            <Textarea
+              id="row-recalc-reason"
+              rows={2}
+              value={rowRecalcReason}
+              onChange={(e) => setRowRecalcReason(e.target.value)}
+              placeholder="e.g. Service bill updated after approval"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={recalculatingRow} onClick={() => setRowRecalcTarget(null)}>
+              Cancel
+            </Button>
+            <Button disabled={recalculatingRow} onClick={handleConfirmRowRecalculate}>
+              {recalculatingRow && <Loader2 className="h-4 w-4 animate-spin" />}
+              Recalculate &amp; Move to Pending
             </Button>
           </DialogFooter>
         </DialogContent>
